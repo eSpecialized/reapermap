@@ -495,6 +495,15 @@ class Index:
         return [lang for (lang,) in self.conn.execute(
             "SELECT DISTINCT lang FROM files WHERE complete=0 AND lang IS NOT NULL ORDER BY lang")]
 
+    def note_missing_grammars(self, missing: List[str]) -> bool:
+        """Record the missing-grammar set; True when it differs from the last one warned about."""
+        key = ",".join(missing)
+        if key == (self._meta("warned_grammars") or ""):
+            return False
+        self._set_meta("warned_grammars", key)
+        self.conn.commit()
+        return bool(missing)
+
     def stats(self) -> Dict[str, object]:
         c = self.conn
         langs = dict(c.execute(

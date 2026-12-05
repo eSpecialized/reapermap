@@ -630,8 +630,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             if empty:
                 _err(f"building index for {root} (first run)...")
             ix.refresh()
-        for lang in ix.missing_grammars():
-            _err(missing_grammar_message(lang))
+        missing = ix.missing_grammars()
+        # Warn once per set of missing grammars, not on every query.
+        if args.cmd in ("index", "stats") or ix.note_missing_grammars(missing):
+            for lang in missing:
+                _err(missing_grammar_message(lang))
         rc = HANDLERS[args.cmd](ix, args)
     except BrokenPipeError:
         rc = 0

@@ -149,10 +149,14 @@ Rebinding takes effect on the next MCP request, including requests from
 existing chats. Chats in the previous checkout can still use the indexed CLI.
 
 For a compact map when a chat starts, review and trust Reapermap's
-`SessionStart` hook under **Settings → Hooks**. It scans the bound checkout
-only. The hook reports when it skips a map after finding more than 2,000
-scannable files or reaching its 3.5-second scan budget. Use `repo_map` on demand
-for larger checkouts. File changes are picked up by the next indexed CLI query.
+`SessionStart` hook under **Settings → Hooks**. It reads the existing
+`.privrepomap/index.db` of the bound checkout (no scan), so it stays fast on large
+repos; run any indexed CLI query once to build the index. If the read exceeds its
+3.5-second budget, the hook says so. Use `repo_map` on demand for a full map.
+
+Setup installs dependencies from the hash-locked `plugins/reapermap/requirements.lock`
+and verifies the downloaded wheel against `plugins/reapermap/wheel.sha256`
+(written by `scripts/pin-wheel.sh <wheel>` when cutting a release).
 
 ## Claude Code integration (hooks + skill)
 

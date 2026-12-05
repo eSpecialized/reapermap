@@ -73,7 +73,7 @@ Concrete consequences to preserve:
 - **Secrets are handled at three layers** (defense in depth): `filescan.py` refuses to
   read secret files (`.env`, `*.pem`, `id_rsa*`, `credentials*`, …) even when requested
   directly; output is run through regex redaction in `redact.py` before leaving the
-  process; and the tags cache stays local and gitignored.
+  process; and the index stays local and gitignored.
 
 ## Architecture / data flow
 
@@ -105,9 +105,9 @@ file to read first.
    `tree_sitter` `Parser` + `Query` API (NOT the language-pack's native parser, whose
    trees are incompatible with `tree_sitter.Query`) and emits `Tag(rel_fname, fname,
    line, name, kind)` where `kind` is `"def"` or `"ref"`. Parsers/queries are cached per
-   language in `_PARSER_QUERY_CACHE`; per-file tags are cached on disk in
-   `.repomap.tags.cache.v3/` (diskcache, keyed by mtime). On any `sqlite3` error the
-   cache is wiped and rebuilt via `tags_cache_error()`.
+   language in `_PARSER_QUERY_CACHE`; per-file tags are cached in memory only (keyed by mtime).
+   Never reintroduce an in-repo diskcache: it unpickles values, so a cloned repo could ship code.
+   Persistent state lives in the SQLite index.
 4. **`repomap.py` ranking** — `get_ranked_tags()` builds a `networkx.MultiDiGraph`
    where an edge goes from a file that *references* an identifier to a file that
    *defines* it, then ranks files with `compute_pagerank()` — a **pure-Python**
