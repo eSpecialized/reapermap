@@ -1,0 +1,18 @@
+{
+  "name": "reapermap",
+  "owner": {
+    "name": "William R Thompson"
+  },
+  "plugins": [
+    {
+      "name": "privrepomap",
+      "source": "./claude-plugins/privrepomap",
+      "description": "Offline structural code navigation: hooks, skill and MCP server. Requires `uv tool install` of privrepomap."
+    },
+    {
+      "name": "godot-lsp",
+      "source": "./claude-plugins/godot-lsp",
+      "description": "GDScript LSP bridge to the Godot editor (localhost:6005)."
+    }
+  ]
+}

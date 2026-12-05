@@ -5,6 +5,14 @@ privrepomap hook session-start
     (index size, most central files with their key symbols, the navigation
     commands) as additionalContext.
 
+privrepomap hook session-start --plugin
+privrepomap hook post-edit --plugin
+    Same, as run by the user-wide Claude Code plugin. Plugin mode stays silent
+    when the repo's .claude/settings.json or settings.local.json already runs
+    the claude-install hooks (so nothing runs twice), and session-start only
+    builds an index inside a Git checkout or where .privrepomap/ already exists,
+    so opening Claude Code in ~ or Downloads does not scan it.
+
 privrepomap hook post-edit
     PostToolUse hook for Edit|Write|MultiEdit|NotebookEdit. Re-indexes just
     the edited file so the next query is current without a rescan.
@@ -55,7 +63,7 @@ Add --json for structured output. Type.member narrows find/context/callees
 
 SKILL_MD = """---
 name: privrepomap
-description: Fast offline code navigation for this repo (Swift, GDScript/Godot, Python, JS). Use to find where a function/class/signal/protocol is defined, who calls or emits it, what it calls, what extends or conforms to it, or what a change would affect - instead of grep/rg for code symbols.
+description: Fast offline code navigation for this repo (Swift, GDScript/Godot, Python, JavaScript, C, C++). Use to find where a function/class/signal/protocol is defined, who calls or emits it, what it calls, what extends or conforms to it, or what a change would affect - instead of grep/rg for code symbols.
 ---
 
 # privrepomap - code navigation
@@ -145,10 +153,33 @@ def session_context(ix: Index, top_files: int = 12, per_file: int = 8) -> str:
     return redact(text[:MAX_CONTEXT_CHARS])
 
 
-def hook_session_start() -> int:
+def repo_has_install_hooks(root: Path) -> bool:
+    """True when the repo's own Claude settings already run the claude-install hooks."""
+    for name in ("settings.json", "settings.local.json"):
+        try:
+            settings = json.loads((root / ".claude" / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        hooks = settings.get("hooks") if isinstance(settings, dict) else None
+        for groups in (hooks or {}).values() if isinstance(hooks, dict) else ():
+            for group in groups if isinstance(groups, list) else ():
+                for h in (group.get("hooks") or []) if isinstance(group, dict) else ():
+                    if isinstance(h, dict) and HOOK_MARK in str(h.get("command", "")):
+                        return True
+    return False
+
+
+def _plugin_may_index(root: Path) -> bool:
+    """Plugin mode indexes only a Git checkout or an already-indexed directory."""
+    return (root / ".git").exists() or (root / INDEX_DIRNAME).is_dir()
+
+
+def hook_session_start(plugin: bool = False) -> int:
     payload = _read_stdin_json()
     try:
         root = _project_root(payload)
+        if plugin and (repo_has_install_hooks(root) or not _plugin_may_index(root)):
+            return 0  # repo's own hook handles it, or not a checkout: don't scan
         ix = Index(str(root))
         try:
             ix.refresh()
@@ -177,13 +208,15 @@ def _edited_paths(payload: dict) -> List[str]:
     return [p if os.path.isabs(p) else os.path.join(base, p) for p in paths]
 
 
-def hook_post_edit() -> int:
+def hook_post_edit(plugin: bool = False) -> int:
     payload = _read_stdin_json()
     try:
         paths = _edited_paths(payload)
         if not paths:
             return 0
         root = _project_root(payload)
+        if plugin and repo_has_install_hooks(root):
+            return 0  # the repo's own post-edit hook re-indexes
         if not (root / INDEX_DIRNAME).is_dir():
             return 0  # not installed here; don't create an index from a hook
         ix = Index(str(root))
@@ -199,9 +232,9 @@ def hook_post_edit() -> int:
 def hook_main(argv: List[str]) -> int:
     which = argv[0] if argv else ""
     if which == "session-start":
-        return hook_session_start()
+        return hook_session_start(plugin="--plugin" in argv[1:])
     if which == "post-edit":
-        return hook_post_edit()
+        return hook_post_edit(plugin="--plugin" in argv[1:])
     sys.stderr.write("usage: privrepomap hook session-start|post-edit\n")
     return 0
 
@@ -297,5 +330,7 @@ def install_main(argv: Optional[List[str]] = None) -> int:
 
         if shutil.which("privrepomap") is None:
             print("note: privrepomap is not on PATH; the hooks are no-ops until it is "
-                  "(e.g. ln -s <venv>/bin/privrepomap ~/.local/bin/)", file=sys.stderr)
+                  "(install it with `uv tool install --python 3.13 "
+                  "git+https://github.com/eSpecialized/reapermap`, then `uv tool update-shell` "
+                  "if needed)", file=sys.stderr)
     return 0

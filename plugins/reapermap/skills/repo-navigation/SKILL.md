@@ -9,6 +9,7 @@ Identify the active Git checkout with `git rev-parse --show-toplevel`. Run the C
 from that checkout or pass its absolute path as `--root`. The plugin installs the
 CLI at `"${REAPERMAP_RUNTIME:-${XDG_DATA_HOME:-$HOME/.local/share}/reapermap/venv}/bin/privrepomap"`.
 Use that executable for the examples below, and pass checkout-relative file paths.
+A `privrepomap` on `PATH` from `uv tool install` works the same for these CLI queries.
 Add `--json` for structured output.
 
 - `privrepomap find Player --exact` finds definitions. Qualify ambiguous names,

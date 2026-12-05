@@ -1,3 +1,5 @@
+> Research input, December 2026. Decision: stay in Python; install via `uv tool install` (see [README](../../README.md)).
+
 # Agent plugin languages and distribution formats (as of 5 December 2026)
 
 Scope: installable client-side plugins and local MCP servers for coding-agent hosts. Cloud-only ChatGPT Sites plugins are noted only where they differ from the local contract. Every claim below has a source. Secondary compilations are labeled as such.

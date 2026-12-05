@@ -96,3 +96,46 @@ def test_post_edit_does_not_create_index_when_not_installed(tmp_path, monkeypatc
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
     claude.hook_main(["post-edit"])
     assert not (root / ".privrepomap").exists()
+
+
+def test_plugin_session_start_defers_to_repo_hooks(tmp_path, monkeypatch, capsys):
+    root = _repo(tmp_path)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    assert claude.hook_main(["session-start", "--plugin"]) == 0
+    assert "additionalContext" in capsys.readouterr().out  # no repo hooks: plugin speaks
+
+    claude.install(root, build=False)
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    assert claude.hook_main(["session-start", "--plugin"]) == 0
+    assert capsys.readouterr().out == ""  # repo's own hook will emit the context
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    assert claude.hook_main(["session-start"]) == 0
+    assert "additionalContext" in capsys.readouterr().out
+
+
+def test_plugin_session_start_skips_non_checkouts(tmp_path, monkeypatch, capsys):
+    plain = tmp_path / "Downloads"
+    shutil.copytree(FIXTURES / "gdscript", plain)  # no .git, no index
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(plain))
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    assert claude.hook_main(["session-start", "--plugin"]) == 0
+    assert capsys.readouterr().out == ""
+    assert not (plain / ".privrepomap").exists()
+
+
+def test_plugin_post_edit_defers_to_repo_hooks(tmp_path, monkeypatch):
+    root = _repo(tmp_path)
+    claude.install(root, build=True)
+    (root / ".claude" / "settings.json").rename(root / ".claude" / "settings.local.json")
+    assert claude.repo_has_install_hooks(root)
+    calls = []
+    monkeypatch.setattr(claude.Index, "update_paths", lambda self, p: calls.append(p))
+    payload = {"cwd": str(root), "tool_input": {"file_path": str(root / "actors" / "fx.gd")}}
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert claude.hook_main(["post-edit", "--plugin"]) == 0
+    assert calls == []
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert claude.hook_main(["post-edit"]) == 0
+    assert len(calls) == 1

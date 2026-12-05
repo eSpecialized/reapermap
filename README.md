@@ -18,11 +18,6 @@ This is a clean-room reimplementation inspired by the design of
 [RepoMapper](https://github.com/pdavis68/RepoMapper) and
 [Aider](https://github.com/Aider-AI/aider)'s repo map. See [NOTICE](NOTICE).
 
-## Dependencies
-
-tree sitter language pack from
-    https://github.com/kreuzberg-dev/tree-sitter-language-pack
-
 ## Privacy guarantees
 
 - **Offline after setup.** Maps and lookups make no network calls. Token counting uses a local
@@ -38,8 +33,8 @@ tree sitter language pack from
 - **Grammars load from the local cache only.** `tree-sitter-language-pack` 1.x
   downloads grammars on first use from native code (which a `socket` patch
   cannot see). privrepomap never calls that path at map time: install the
-  grammars once with `privrepomap-fetch-grammars`, the only command that uses
-  the network. A grammar that is not installed is skipped and reported in verbose CLI
+  grammars once with `privrepomap setup` (or `privrepomap-fetch-grammars`), the only
+  commands that use the network. A grammar that is not installed is skipped and reported in verbose CLI
   output or MCP results.
 - **Local, gitignored index.** The symbol index lives in `.privrepomap/index.db`
   (SQLite, stdlib). The directory carries its own `*` `.gitignore`, and
@@ -48,19 +43,73 @@ tree sitter language pack from
 
 ## Install
 
-The [releases page](https://github.com/eSpecialized/reapermap/releases) provides
-the wheel when a tagged release passes CI. See [wheel setup](docs/release-install.md)
-for a Python 3.11+ environment and explicit grammar provisioning. For development
-from this checkout:
+Requires [uv](https://docs.astral.sh/uv/). It installs the tool into its own
+environment and can fetch Python 3.13 itself, so there is no venv to manage.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e .
+uv tool install --python 3.13 git+https://github.com/eSpecialized/reapermap
+# or, from a checkout: uv tool install --python 3.13 .   (add --editable for development)
 
-# One-time, explicit grammar install (the only step that uses the network).
-privrepomap-fetch-grammars                  # every language with a tags query
-privrepomap-fetch-grammars gdscript swift   # or just the ones you need
-privrepomap-fetch-grammars --list           # what is installed
+privrepomap setup            # one time: download grammars (the only networked step)
+privrepomap setup --check    # offline doctor: version, PATH, installed/missing grammars
+
+uv tool upgrade privrepomap
+uv tool uninstall privrepomap
+uv tool update-shell         # if privrepomap is not on PATH
+```
+
+`privrepomap setup` installs the six verified grammars (python swift javascript gdscript c
+cpp) by default. Pass language names to choose, `--all-grammars` for every language with
+a tags query, or `--no-grammars` to skip. `privrepomap-fetch-grammars --list` shows what
+is installed. Wheel installs from releases: see [docs/release-install.md](docs/release-install.md).
+
+### Claude Code
+
+Plugin (user-wide, recommended):
+
+```bash
+claude plugin marketplace add eSpecialized/reapermap
+claude plugin install privrepomap@reapermap
+```
+
+MCP server only: `privrepomap setup --claude` (runs `claude mcp add --scope user`).
+See [Claude Code integration](#claude-code-integration) for the options.
+
+### Codex
+
+Plugin: see [Codex desktop plugin](#codex-desktop-plugin). MCP server only:
+`privrepomap setup --codex` (runs `codex mcp add privrepomap`).
+
+### VS Code and other MCP hosts
+
+The server is `privrepomap-mcp`, a stdio command (use its absolute path if the host does
+not inherit your PATH; `which privrepomap-mcp`). VS Code `.vscode/mcp.json`, or your user
+`mcp.json` (Command Palette: **MCP: Open User Configuration**) for all workspaces:
+
+```json
+{
+  "servers": {
+    "privrepomap": {
+      "type": "stdio",
+      "command": "privrepomap-mcp",
+      "env": {
+        "DO_NOT_TRACK": "1",
+        "FASTMCP_DISABLE_TELEMETRY": "1"
+      }
+    }
+  }
+}
+```
+
+Start it from **MCP: List Servers**. A clean start prints nothing: stdout is the protocol
+channel and errors go to stderr.
+
+### Development
+
+```bash
+uv sync --extra dev
+uv run pytest -q
+uv run ruff check src tests scripts
 ```
 
 ## Code navigation (fast, CLI-first)
@@ -113,15 +162,16 @@ It is also attached to tagged releases.
 
 ## Codex desktop plugin
 
-From this checkout, provision the pinned wheel and all six fixture grammars
-with Python 3.11 or newer. This setup uses the network once.
+From this checkout, install the runtime and all six fixture grammars with uv or
+Python 3.11+. This setup uses the network once.
 
 ```sh
 /bin/sh plugins/reapermap/bin/setup
 ```
 
-Before a release is available, install the `build` package, run
-`python -m build --wheel`, and pass the wheel path to `bin/setup`. The runtime lives under
+Setup installs from the source checkout by default (uv if present, otherwise a
+`python3` venv) with hash-locked dependencies. `REAPERMAP_UV=none` forces the
+`python3` path; passing a wheel path installs that wheel instead. The runtime lives under
 `${XDG_DATA_HOME:-$HOME/.local/share}/reapermap/venv` by default.
 
 Open the Plugins directory in Codex and install **Reapermap** from
@@ -154,18 +204,27 @@ For a compact map when a chat starts, review and trust Reapermap's
 repos; run any indexed CLI query once to build the index. If the read exceeds its
 3.5-second budget, the hook says so. Use `repo_map` on demand for a full map.
 
-Setup installs dependencies from the hash-locked `plugins/reapermap/requirements.lock`
-and verifies the downloaded wheel against `plugins/reapermap/wheel.sha256`
-(written by `scripts/pin-wheel.sh <wheel>` when cutting a release).
+Dependencies come from the hash-locked `plugins/reapermap/requirements.lock`.
+`plugins/reapermap/wheel.sha256` is release-only: when a release pins a wheel
+(written by `scripts/pin-wheel.sh <wheel>`), setup can install and verify that wheel
+instead of the checkout.
 
-## Claude Code integration (hooks + skill)
+An MCP-only alternative is `privrepomap setup --codex`.
 
-```bash
-ln -s "$PWD/.venv/bin/privrepomap" ~/.local/bin/   # put it on PATH for hooks
-privrepomap claude-install --root /path/to/repo    # --dry-run to preview
-```
+## Claude Code integration
 
-This merges two hooks into `<repo>/.claude/settings.json`, keeping any
+Pick one:
+
+- **Plugin (user-wide):** `claude plugin marketplace add eSpecialized/reapermap` then
+  `claude plugin install privrepomap@reapermap`. Provides the hooks, the skill and the MCP
+  server (`privrepomap-mcp` from PATH) in every Git checkout (folders that are not a checkout
+  are not indexed). Its hooks stay silent in a repo that already has `claude-install` hooks.
+- **`claude-install` (per repo, committed for a team):**
+  `privrepomap claude-install --root /path/to/repo` (`--dry-run` to preview).
+- **`privrepomap setup --claude`:** registers only the MCP server, no hooks or skill. Do not
+  combine it with the plugin, which already provides the server.
+
+`claude-install` merges two hooks into `<repo>/.claude/settings.json`, keeping any
 existing settings:
 
 - **SessionStart:** refreshes the index and injects a compact orientation (most
@@ -176,7 +235,7 @@ It also writes the `.claude/skills/privrepomap/SKILL.md` skill, which tells Clau
 to use which command and when plain `rg` is better. It adds `.privrepomap/` to the
 repo's `.gitignore` and builds the index. The hook commands are guarded with
 `command -v privrepomap … || true`, so a teammate without privrepomap installed
-sees nothing.
+sees nothing. Install the tool with `uv tool install` so `privrepomap` is on PATH.
 
 LSP (optional, separate from privrepomap): Swift uses the official
 `swift-lsp` plugin (`sourcekit-lsp`). For GDScript,
@@ -228,28 +287,8 @@ Key flags: `--root`, `--map-tokens`, `--chat-files`, `--other-files`,
 
 ## MCP server
 
-Run over stdio:
-
-```bash
-privrepomap-mcp
-```
-
-VS Code `mcp.json` snippet:
-
-```json
-{
-  "servers": {
-    "privrepomap": {
-      "type": "stdio",
-      "command": "/absolute/path/to/.venv/bin/privrepomap-mcp",
-      "env": {
-        "DO_NOT_TRACK": "1",
-        "FASTMCP_DISABLE_TELEMETRY": "1"
-      }
-    }
-  }
-}
-```
+Run over stdio with `privrepomap-mcp`. Host configuration (including a VS Code
+snippet) is under [Install](#vs-code-and-other-mcp-hosts).
 
 Tools exposed:
 
@@ -260,8 +299,7 @@ Tools exposed:
 ## Tests
 
 ```bash
-pip install -e ".[test]"
-pytest -q
+uv run pytest -q
 ```
 
 The `tests/test_offline.py` suite blocks `socket` to verify the engine makes
@@ -270,27 +308,20 @@ no network calls.
 ## Linting
 
 ```bash
-pip install -e ".[lint]"
-ruff check src tests
+uv run ruff check src tests scripts
 ```
-
-## Badges
-
-Badges are a quick project status summary. Use them for facts that a reader can
-verify or that this repository actively maintains: CI health, supported Python
-versions, license, test and lint tooling, MCP support, and the offline/privacy
-promise.
-
-The CI badge is backed by `.github/workflows/ci.yml`, so it reflects a real
-build. Static badges such as Python, license, Ruff, pytest, MCP, and offline
-first should be updated whenever the corresponding project metadata or behavior
-changes. Avoid badges for services that are not configured, stale quality claims,
-or package registries where the project is not published.
 
 ## Project docs
 
-- [MAP.md](MAP.md) — source map, module inventory, execution flow, and tests map.
-- [SECURITY.md](SECURITY.md) — practical security notes, mitigations, limitations, and safe-use guidance.
+- [CHANGELOG.md](CHANGELOG.md)
+- [SECURITY.md](SECURITY.md): security notes, mitigations, limitations, safe use
+- [SUPPORTS.md](SUPPORTS.md): language support
+- [docs/research/](docs/research/): research notes behind packaging decisions
+
+## Credits
+
+Project owner: William R Thompson ([eSpecialized](https://github.com/eSpecialized)). AI contributors: Claude Opus 5.5 (Anthropic) and
+ChatGPT 6.2 Sol (OpenAI). Design inspired by RepoMapper and Aider (see [NOTICE](NOTICE)).
 
 ## License
 

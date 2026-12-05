@@ -1,3 +1,5 @@
+> Research input, December 2026. Decision: stay in Python; install via `uv tool install` (see [README](../../README.md)).
+
 # Tree-sitter rewrite fitness for an offline repository mapper
 
 Survey date: 5 December 2026. Scope is fitness and ecosystem support for rewriting privrepomap (tree-sitter tags, PageRank, SQLite symbol index, CLI, stdio MCP, offline after grammars are installed) as a native client on Windows, macOS, and Linux. No port plan.

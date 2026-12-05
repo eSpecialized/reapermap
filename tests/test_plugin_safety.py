@@ -3,7 +3,6 @@
 import json
 import sqlite3
 
-import pytest
 
 from privrepomap import codex, godot
 from privrepomap.filescan import find_checkout, find_src_files

@@ -1,32 +1,15 @@
 """Network-block test: prove zero network calls during map generation.
 
 Monkeypatches ``socket`` so any attempt to open a network connection raises.
-If the engine touches the network, these tests fail.
+If the engine touches the network, these tests fail. The ``no_network`` fixture
+lives in conftest.py so other suites (e.g. test_setup.py) can use it.
 """
-
-import socket
 
 import pytest
 
 from privrepomap.filescan import find_src_files, read_text
 from privrepomap.repomap import RepoMap
 from privrepomap.tokenizer import count_tokens
-
-
-class _BlockedSocket(socket.socket):
-    def __init__(self, *args, **kwargs):
-        raise OSError("Network access is blocked in offline tests")
-
-
-@pytest.fixture()
-def no_network(monkeypatch):
-    def _blocked_connect(*args, **kwargs):
-        raise OSError("Network access is blocked in offline tests")
-
-    monkeypatch.setattr(socket, "socket", _BlockedSocket)
-    monkeypatch.setattr(socket, "create_connection", _blocked_connect)
-    monkeypatch.setattr(socket.socket, "connect", _blocked_connect, raising=False)
-    yield
 
 
 def test_tokenizer_offline(no_network):

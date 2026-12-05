@@ -12,7 +12,7 @@ from typing import List, Optional
 
 SUBCOMMANDS = {
     "find", "refs", "callers", "callees", "impls", "outline", "context",
-    "impact", "index", "stats", "map", "hook", "claude-install",
+    "impact", "index", "stats", "map", "hook", "claude-install", "setup",
 }
 
 

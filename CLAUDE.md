@@ -20,10 +20,14 @@ v0.2 adds a persistent SQLite symbol index with fast CLI navigation (`find`, `re
 ## Commands
 
 ```bash
-# Setup (editable install into a venv)
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[test]"
-privrepomap-fetch-grammars python swift javascript gdscript c cpp   # once; the only networked step
+# Dev setup (uv manages the venv)
+uv sync --extra dev
+
+# Install the tool for real use (no venv to manage; --editable for development)
+uv tool install --python 3.13 .
+privrepomap setup                          # once: grammars (python swift javascript gdscript c cpp); the only networked step
+privrepomap setup --claude                 # also: claude mcp add --scope user ... (--codex for Codex; --dry-run to preview)
+privrepomap setup --check                  # offline doctor: version, PATH, grammars, cache dir
 
 # Run CLI
 privrepomap .                              # map cwd, 8192-token budget
@@ -41,13 +45,14 @@ python bench/run_bench.py run --corpus ~/source2026 --before-src <old>/src --aft
 # Run MCP server (stdio)
 privrepomap-mcp
 
-# Tests
-pytest -q
-pytest tests/test_repomap.py -q            # single file
-pytest tests/test_offline.py::test_map_generation_offline   # single test
+# Tests and lint
+uv run pytest -q
+uv run pytest tests/test_repomap.py -q     # single file
+uv run pytest tests/test_offline.py::test_map_generation_offline   # single test
+uv run ruff check src tests scripts
 ```
 
-There is no linter or build step configured; this is a pure-Python `setuptools` package.
+There is no build step; this is a pure-Python `setuptools` package.
 
 ## The hard privacy constraint
 
@@ -62,8 +67,8 @@ Concrete consequences to preserve:
   All grammar loads go through `grammars.load_language()` (`get_language_cache_only`),
   and `render_tree()` only uses `grep_ast.TreeContext` (which calls `get_parser`) when
   the grammar is already installed. Never call `tslp.get_language`/`get_parser`
-  directly. `privrepomap-fetch-grammars` is the one command allowed to download; CI
-  runs it before the tests.
+  directly. `privrepomap-fetch-grammars` and `privrepomap setup` are the only networked paths
+  (grammar fetch); CI runs the fetch before the tests.
 - **No `tiktoken`.** Token counting is a local estimate in `tokenizer.py` (heuristic
   ~4 chars/token, or a Pygments-lexer count). `tiktoken` downloads its vocab on first
   use, so it is intentionally excluded from `pyproject.toml`.
@@ -145,6 +150,19 @@ The navigation subcommands bypass the map pipeline:
 - **`docs/languages/<lang>/SUPPORTS.md`** is the spec. `tests/test_supports.py` parses its
   ✅ rows (`sym:<kind>` / `ref:<kind>`) and checks them against
   `tests/fixtures/languages/<lang>/`. Update both when changing a query.
+
+- **`setupcmd.py`**: the `privrepomap setup` subcommand: grammar fetch, host MCP registration
+  (`--claude` / `--codex`, shelling out to `claude mcp add` / `codex mcp add`; `--dry-run`
+  prints only) and the offline `--check` doctor. Routed from `entry.py`; imports lazily.
+
+Plugins (distribution, not part of the package):
+- `claude-plugins/privrepomap` is the user-wide Claude Code plugin (hooks + skill + MCP server
+  via `privrepomap-mcp` on PATH), listed with godot-lsp in the root `.claude-plugin/marketplace.json`
+  (marketplace `reapermap`). Its SessionStart hook stays silent when the repo already has
+  `claude-install` hooks. `claude-install` remains the per-repo, committable variant.
+- `plugins/reapermap` is the Codex plugin; `bin/setup` installs from the checkout with the
+  hash-locked `requirements.lock` for runtime deps (the checkout build's setuptools is not pinned) (release `wheel.sha256` pin is opt-in), and `bin/reapermap bind`
+  binds one checkout (`codex.py`).
 
 `claude-plugins/godot-lsp` is a separate Claude Code plugin (a stdio-to-TCP bridge to the Godot
 editor's LSP on localhost). It is not part of the privrepomap package, and its localhost

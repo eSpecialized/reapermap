@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "privrepomap": {
+      "command": "privrepomap-mcp",
+      "env": {
+        "DO_NOT_TRACK": "1",
+        "FASTMCP_DISABLE_TELEMETRY": "1"
+      }
+    }
+  }
+}

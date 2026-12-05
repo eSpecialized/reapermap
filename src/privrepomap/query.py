@@ -11,6 +11,7 @@
     privrepomap index | stats | map
     privrepomap hook session-start|post-edit     (Claude Code hooks)
     privrepomap claude-install                   (write hooks + skill into a repo)
+    privrepomap setup [--check]                  (fetch grammars, register MCP hosts)
 
 This module only imports the stdlib, the index and the redactor, so a warm
 query is a fresh Python process + a few hundred stat() calls + one SQL query.
@@ -35,7 +36,7 @@ from .redact import redact, redact_keep_lines
 
 COMMANDS = (
     "find", "refs", "callers", "callees", "impls", "outline", "context",
-    "impact", "index", "stats", "map", "hook", "claude-install",
+    "impact", "index", "stats", "map", "hook", "claude-install", "setup",
 )
 
 KIND_PRIORITY = {
@@ -613,6 +614,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         from .claude import install_main
 
         return install_main(argv[1:])
+    if argv and argv[0] == "setup":
+        from .setupcmd import main as setup_main
+
+        return setup_main(argv[1:])
     args = build_parser().parse_args(argv)
     t0 = time.perf_counter()
     # An explicit --root is used as given; otherwise search upward from cwd.

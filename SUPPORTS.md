@@ -27,7 +27,7 @@ one; Java/Kotlin/Scala share one; C# is one; GDScript and Godot scenes share one
 itself (bridging headers). A GDScript `fx` is never a use of a C `fx`.
 
 Each needs its grammar installed once (the only networked step):
-`privrepomap-fetch-grammars <lang>`. Files whose grammar is missing are listed by
+`privrepomap setup <lang>` (or `privrepomap-fetch-grammars <lang>`). Files whose grammar is missing are listed by
 `privrepomap stats` (`missing_grammar_files`) and retried after installation.
 
 ## Not supported

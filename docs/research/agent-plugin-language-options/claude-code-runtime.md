@@ -1,3 +1,5 @@
+> Research input, December 2026. Decision: stay in Python; install via `uv tool install` (see [README](../../README.md)).
+
 # Claude Code runtime versus plugin runtimes
 
 Checked 5 December 2026. Scope is the Claude Code CLI / desktop harness versus user plugins, skills, hooks, MCP servers, and LSP. Two claims are kept apart: (1) the Claude Code application itself is a Bun executable, and (2) plugins must be written for Bun. Claim 1 is confirmed. Claim 2 is false for almost every extension type.

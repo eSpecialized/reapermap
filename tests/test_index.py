@@ -206,3 +206,8 @@ def test_entry_routes_subcommands_without_heavy_imports(tmp_path):
                          text=True).stdout
     assert "shapes.py" in out
     assert "HEAVY []" in out
+    setup = ("import sys; from privrepomap.entry import main; main(['setup','--check']);"
+             "bad=[m for m in ('networkx','grep_ast.grep_ast','fastmcp') if m in sys.modules];"
+             "print('HEAVY', bad)")
+    out = subprocess.run([sys.executable, "-c", setup], capture_output=True, text=True).stdout
+    assert "privrepomap" in out and "HEAVY []" in out

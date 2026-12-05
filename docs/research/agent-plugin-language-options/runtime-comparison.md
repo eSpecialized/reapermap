@@ -1,3 +1,5 @@
+> Research input, December 2026. Decision: stay in Python; install via `uv tool install` (see [README](../../README.md)).
+
 # Runtime comparison for a single installable CLI and stdio MCP server
 
 Scope: one command-line program that is also a local stdio MCP server, launched often by a coding agent, as of 5 December 2026. Constraints used while reading sources: start quickly, stay offline after the plugin is installed, and do not make the end user create a virtual environment or install a language runtime. These notes record tradeoffs. They do not pick a language.

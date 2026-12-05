@@ -1,4 +1,15 @@
 #!/bin/sh
+# Provision the Reapermap runtime for the Codex plugin.
+#
+# Package source, first match wins:
+#   1. a wheel path given as the only argument;
+#   2. the privrepomap source checkout this plugin lives in (../../pyproject.toml),
+#      when its version matches plugin.json;
+#   3. the release wheel, downloaded and checked against wheel.sha256 (release builds only).
+# Runtime dependencies always come from the hash-locked requirements.lock; the package itself
+# is installed with --no-deps. Building the checkout fetches the build backend (setuptools)
+# without hash pinning; pass a release wheel for a fully pinned install. Uses uv when it is on PATH (it can supply Python 3.13 itself),
+# otherwise python3 (3.11+) with venv + pip.
 set -eu
 
 if [ "$#" -gt 1 ]; then
@@ -8,41 +19,71 @@ fi
 
 plugin_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 runtime=${REAPERMAP_RUNTIME:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/reapermap/venv"}
+lock="$plugin_dir/requirements.lock"
+checkout=$(CDPATH= cd -- "$plugin_dir/../.." && pwd)
+uv=${REAPERMAP_UV:-$(command -v uv 2>/dev/null || true)}
+[ "$uv" = none ] && uv=   # REAPERMAP_UV=none forces the python3 + pip path
 python=${REAPERMAP_PYTHON:-python3}
-if ! "$python" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
-    printf 'Install Python 3.11 or newer, then rerun Reapermap setup.\n' >&2
+
+# Read "version" from plugin.json without needing Python.
+version=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$plugin_dir/plugin.json" | head -n 1)
+[ -n "$version" ] || { printf 'Cannot read the version from %s/plugin.json.\n' "$plugin_dir" >&2; exit 1; }
+
+checkout_version() {
+    [ -f "$checkout/pyproject.toml" ] || return 1
+    sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$checkout/pyproject.toml" | head -n 1
+}
+
+workdir=$(mktemp -d)
+trap 'rm -rf "$workdir"' EXIT
+trap 'exit 130' HUP INT TERM
+
+if [ -z "$uv" ] && ! "$python" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    printf 'Install uv (https://docs.astral.sh/uv/) or Python 3.11 or newer, then rerun Reapermap setup.\n' >&2
     exit 1
 fi
 
-version=$("$python" -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])'     "$plugin_dir/plugin.json")
-lock="$plugin_dir/requirements.lock"
-workdir=$(mktemp -d)
-trap 'rm -rf "$workdir"' EXIT HUP INT TERM
-
+# Choose the package source.
 if [ "$#" -eq 1 ]; then
-    wheel=$1
+    source_kind=wheel
+    package=$1
+elif [ "$(checkout_version || true)" = "$version" ]; then
+    source_kind=checkout
+    package=$checkout
+elif [ -s "$plugin_dir/wheel.sha256" ]; then
+    source_kind=release
+    package="$workdir/privrepomap-$version-py3-none-any.whl"
 else
-    pin="$plugin_dir/wheel.sha256"
-    if ! [ -s "$pin" ]; then
-        printf 'No wheel.sha256 pin for %s; pass a local wheel path or run scripts/pin-wheel.sh.\n' "$version" >&2
-        exit 1
-    fi
-    wheel="$workdir/privrepomap-$version-py3-none-any.whl"
-    "$python" -I -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
-        "https://github.com/eSpecialized/reapermap/releases/download/v$version/privrepomap-$version-py3-none-any.whl" "$wheel"
-    "$python" -I -c '
+    printf 'No privrepomap %s source found. Run this from the reapermap source checkout\n' "$version" >&2
+    printf '(its pyproject.toml must be version %s), or pass a wheel path: %s WHEEL\n' "$version" "$0" >&2
+    exit 1
+fi
+
+# Create the runtime environment and install the hash-locked dependencies.
+if [ -n "$uv" ]; then
+    "$uv" venv --quiet --allow-existing --python "${REAPERMAP_UV_PYTHON:-3.13}" "$runtime"
+    install_deps() { "$uv" pip install --python "$runtime/bin/python" --require-hashes --only-binary :all: -r "$lock"; }
+    install_pkg() { "$uv" pip install --python "$runtime/bin/python" --no-deps --reinstall-package privrepomap "$1"; }
+else
+    "$python" -I -m venv "$runtime"
+    install_deps() { "$runtime/bin/python" -I -m pip install --require-hashes --only-binary=:all: -r "$lock"; }
+    install_pkg() { "$runtime/bin/python" -I -m pip install --no-deps --force-reinstall "$1"; }
+fi
+
+if [ "$source_kind" = release ]; then
+    "$runtime/bin/python" -I -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
+        "https://github.com/eSpecialized/reapermap/releases/download/v$version/privrepomap-$version-py3-none-any.whl" "$package"
+    "$runtime/bin/python" -I -c '
 import hashlib, sys
 want = open(sys.argv[2], encoding="utf-8").read().split()[0].lower()
 got = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest()
 sys.exit(0 if got == want else "Wheel checksum mismatch: refusing to install.")
-' "$wheel" "$pin"
+' "$package" "$plugin_dir/wheel.sha256"
 fi
 
-"$python" -I -m venv "$runtime"
-# Dependencies come from the hash-locked file; the wheel itself is installed without resolving anything.
-"$runtime/bin/python" -I -m pip install --require-hashes --only-binary=:all: -r "$lock"
-"$runtime/bin/python" -I -m pip install --no-deps "$wheel"
+install_deps
+install_pkg "$package"
 "$runtime/bin/python" -I -c 'from importlib.metadata import version; import sys; sys.exit(version("privrepomap") != sys.argv[1])' "$version" ||
-    { printf 'Reapermap requires a privrepomap %s wheel.\n' "$version" >&2; exit 1; }
+    { printf 'Reapermap requires privrepomap %s.\n' "$version" >&2; exit 1; }
 "$runtime/bin/privrepomap-fetch-grammars" gdscript swift c cpp python javascript
-printf 'Reapermap is ready. In your Git checkout, run "%s/bin/reapermap" bind before using MCP.\n' "$plugin_dir"
+printf 'Reapermap is ready (installed from %s). In your Git checkout, run "%s/bin/reapermap" bind before using MCP.\n' "$source_kind" "$plugin_dir"

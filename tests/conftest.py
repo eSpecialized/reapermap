@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import sys
 from pathlib import Path
 
@@ -51,3 +52,20 @@ def fixture_repo(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     return tmp_path
+
+
+class _BlockedSocket(socket.socket):
+    def __init__(self, *args, **kwargs):
+        raise OSError("Network access is blocked in offline tests")
+
+
+@pytest.fixture()
+def no_network(monkeypatch):
+    """Make any socket creation or connection attempt raise."""
+    def _blocked_connect(*args, **kwargs):
+        raise OSError("Network access is blocked in offline tests")
+
+    monkeypatch.setattr(socket, "socket", _BlockedSocket)
+    monkeypatch.setattr(socket, "create_connection", _blocked_connect)
+    monkeypatch.setattr(socket.socket, "connect", _blocked_connect, raising=False)
+    yield

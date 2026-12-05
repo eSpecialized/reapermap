@@ -16,7 +16,7 @@ In scope:
 - Repository contents, including source files that may contain embedded credentials.
 - MCP tool callers that can supply paths, token limits, search strings, and file lists.
 - Output leakage through generated maps, identifier search context, reports, logs, or error strings.
-- Dependency and parser behavior for tree-sitter, Pygments, NetworkX, diskcache, pathspec, grep-ast, and FastMCP.
+- Dependency and parser behavior for tree-sitter, Pygments, NetworkX, pathspec, grep-ast, SQLite, and FastMCP.
 
 Out of scope today:
 
@@ -30,7 +30,7 @@ Authentication, authorization, isolation, and process sandboxing are caller/envi
 
 ## Existing mitigations
 
-- **Offline by design:** no embeddings, no cloud search, no tokenizer downloads, and no intentional network paths.
+- **Offline by design:** no embeddings, no cloud search, no tokenizer downloads. The only networked code path is the one-time grammar fetch (`privrepomap-fetch-grammars` or `privrepomap setup`). Map and query code loads grammars from the local cache only (`grammars.load_language()`).
 - **No `tiktoken`:** token counts use local heuristic or Pygments estimates.
 - **Telemetry disabled before FastMCP import:** `FASTMCP_DISABLE_TELEMETRY`, `DO_NOT_TRACK`, and `ANONYMIZED_TELEMETRY` are set before `fastmcp` is imported.
 - **`.gitignore` support:** repository scans respect root `.gitignore` through `pathspec`.
@@ -38,7 +38,11 @@ Authentication, authorization, isolation, and process sandboxing are caller/envi
 - **Sample env allowlist:** `.env.example`, `.env.sample`, and `.env.template` are allowed because they are commonly useful documentation/config samples.
 - **Size cap:** files over 1 MB are skipped by scanner/read helpers.
 - **Binary detection:** files with NUL bytes in the initial sniff are skipped.
-- **Local cache:** tags are cached in `.repomap.tags.cache.v2/`, which is also excluded from scans.
+- **No on-disk tag cache:** per-file tags are cached in memory only, keyed by mtime. There is no pickle-based cache (diskcache was removed), so opening a checkout never deserializes repository-supplied data.
+- **Local SQLite index:** `.privrepomap/index.db` holds symbols, references and copies of source lines. The directory is created `0700`, the database `0600`, and the directory carries its own `*` `.gitignore`. The index refuses to use `.privrepomap` if it is a symlink.
+- **Codex checkout binding:** the Codex plugin serves one checkout, chosen by the user with `bin/reapermap bind`. The SessionStart hook only reads the existing index of the bound checkout (read-only, no scan, symlinked index ignored, time-limited).
+- **Symlink guards:** normal scanning never follows file symlinks, and symlinked `.gitignore` and `project.godot` files are not read.
+- **Hash-locked Codex plugin setup:** `plugins/reapermap/bin/setup` installs runtime dependencies from `requirements.lock` with hash checking, then installs privrepomap itself with `--no-deps`. By default that package comes from the source checkout, and building it fetches the build backend (setuptools) without hash pinning; for a fully pinned install pass a release wheel, or let setup download one verified against `wheel.sha256` when that pin exists.
 - **Output redaction:** all returned map output passes through `redact`; identifier search contexts are redacted too.
 - **Tests:** offline behavior, redaction, scanner filtering, token budgeting, and map generation are covered in `tests/`.
 
@@ -49,6 +53,8 @@ Authentication, authorization, isolation, and process sandboxing are caller/envi
 - **Path containment:** the Codex plugin checks the user-bound checkout and rejects
   file arguments resolving outside it. Normal scanning skips file symlinks. These
   are application checks, separate from operating system sandboxing.
+- **Grammar fetch:** `privrepomap-fetch-grammars` and `privrepomap setup` download tree-sitter grammars from the network. Run them only on a machine and network you trust; everything else is offline.
+- **Index contents:** `.privrepomap/index.db` contains source lines and is not encrypted. Output is redacted when returned.
 - **Trusted MCP inputs:** standalone MCP callers supply the local project root.
 - **No auth/z:** the stdio MCP server does not authenticate or authorize callers.
 - **No hard timeouts:** large or adversarial files/repos can spend CPU in parsing, graph ranking, Pygments tokenization, or rendering.
@@ -122,7 +128,7 @@ Strengths:
 
 - Applies final redaction in `get_repo_map`.
 - Uses centralized `read_text` by default.
-- Caches tags by mtime and handles SQLite cache errors by rebuilding/falling back.
+- Caches tags in memory by mtime (no disk cache).
 - Catches parser failures per file and continues.
 - Handles `RecursionError` by disabling map generation for that call path.
 
@@ -131,7 +137,7 @@ Caveats:
 - `get_rel_fname` falls back to absolute paths for files outside root, which can leak paths in output or reports.
 - Large repo graphs can be expensive for PageRank.
 - Parsing and rendering do not have hard per-file or per-operation timeouts.
-- Cache contents are local but not encrypted.
+- The SQLite index is local but not encrypted.
 
 ### `src/privrepomap/tokenizer.py`
 
@@ -155,7 +161,7 @@ Severity: **low** with trusted project files, **medium** if `PRIVREPOMAP_QUERIES
 Strengths:
 
 - Resolves local bundled query files only.
-- Does not download grammar or query data.
+- Does not download grammar or query data (grammar downloads happen only in `privrepomap-fetch-grammars` / `privrepomap setup`).
 - Searches known local query collections in a stable order.
 
 Caveats:
@@ -188,7 +194,7 @@ This module only classifies filenames and relative paths as conventionally impor
 - `fastmcp`: MCP server framework. Telemetry env defaults are set before import; stdio should still be treated as a trusted local channel.
 - `pygments`: optional local token-estimation strategy; can be CPU-heavy on unusual input.
 - `tree-sitter` and `tree-sitter-language-pack`: parsing layer; query/parser failures are caught per file where possible.
-- `diskcache`: persistent local tag cache backed by SQLite; cache data is local and not encrypted.
+- `sqlite3` (standard library): the persistent symbol index; local and not encrypted.
 - `networkx`: PageRank implementation; large graphs can consume CPU/memory.
 - `pathspec`: `.gitignore` handling for scans.
 - `grep-ast`: tree-context rendering for selected source lines.
@@ -210,7 +216,6 @@ Possible follow-up implementation work:
 - Enforce allowed project roots and path containment.
 - Normalize and clamp `token_limit`, `max_results`, and `context_lines` as resource controls.
 - Add per-operation timeouts for MCP calls.
-- Add symlink policy tests.
 - Add redaction performance tests.
 - Reduce path detail in user-facing error responses.
-- Add optional cache cleanup guidance or cache location configuration.
+- Add index cleanup guidance or index location configuration.

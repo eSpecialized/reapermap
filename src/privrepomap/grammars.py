@@ -8,7 +8,8 @@ privrepomap's zero-network invariant at map time.
 So map-time loading here is **cache-only**: a grammar that is not already on
 disk is reported as missing and the file is skipped. Grammars are installed
 once, deliberately, with ``privrepomap-fetch-grammars`` (the only command in
-this package that touches the network).
+this package that touches the network; ``privrepomap setup`` calls the same
+fetch).
 """
 
 from __future__ import annotations

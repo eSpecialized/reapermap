@@ -12,7 +12,6 @@ from tempfile import TemporaryDirectory
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from privrepomap.codex import SESSION_MAP_MAX_FILES
 from privrepomap.scm import get_scm_fname
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -134,17 +133,19 @@ def main():
         assert context["hookEventName"] == "SessionStart"
         assert "Square" in context["additionalContext"] and "Outside" not in context["additionalContext"]
 
-        larger = workspace / "larger-checkout"
-        larger.mkdir()
-        run(["git", "init", "-q"], larger)
-        for i in range(SESSION_MAP_MAX_FILES + 1):
-            (larger / f"source{i}.py").write_text("def symbol(): pass\n", encoding="utf-8")
-        run([*launcher, "bind"], larger, env)
+        # The hook reads an existing index only: an unindexed checkout gets no map (no scan),
+        # and a checkout that is not the bound one gets nothing.
+        unindexed = workspace / "unindexed-checkout"
+        unindexed.mkdir()
+        run(["git", "init", "-q"], unindexed)
+        (unindexed / "source.py").write_text("def symbol(): pass\n", encoding="utf-8")
+        run([*launcher, "bind"], unindexed, env)
         previous = run([*launcher, "session-start"], PROJECT, env, input=hook_input)
         assert not previous.stdout and not previous.stderr, previous
-        skipped = run([*launcher, "session-start"], PROJECT, env,
-                      input=json.dumps({"cwd": str(larger), "source": "startup"}))
-        assert "scannable files" in json.loads(skipped.stdout)["systemMessage"], skipped
+        fresh = run([*launcher, "session-start"], PROJECT, env,
+                    input=json.dumps({"cwd": str(unindexed), "source": "startup"}))
+        assert not fresh.stdout and not fresh.stderr, fresh
+        assert not (unindexed / ".privrepomap").exists()
 
         malformed = run([*launcher, "session-start"], PROJECT, env, input="{")
         assert not malformed.stdout and "skipped" in malformed.stderr
@@ -153,7 +154,7 @@ def main():
         hook = run([*launcher, "session-start"], nested, absent, input=hook_input)
         assert server.returncode != 0 and not server.stdout and "bin/setup" in server.stderr
         assert not hook.stdout and "bin/setup" in hook.stderr
-        print("SessionStart scope, scan limit, hook failure and missing runtime passed")
+        print("SessionStart scope, no-scan startup, hook failure and missing runtime passed")
 
         missing_env = {**env, "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR": str(workspace / "empty-cache")}
         missing = workspace / "missing-grammar"

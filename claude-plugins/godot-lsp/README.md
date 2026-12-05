@@ -11,8 +11,8 @@ between the two (stdlib-only Python) and points the session at the nearest
 ## Install
 
 ```bash
-claude plugin marketplace add /Users/wthomps/source2026/reapermap/claude-plugins
-claude plugin install godot-lsp@privrepomap-local
+claude plugin marketplace add eSpecialized/reapermap   # or a local checkout path
+claude plugin install godot-lsp@reapermap
 ```
 
 ## Use

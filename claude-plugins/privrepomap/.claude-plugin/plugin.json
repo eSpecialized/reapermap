@@ -1,0 +1,7 @@
+{
+  "name": "privrepomap",
+  "version": "0.3.0",
+  "description": "Offline code navigation for Claude Code: SessionStart repo orientation, re-index after edits, a navigation skill, and the privrepomap MCP server (repo_map, search_identifiers). Needs privrepomap on PATH (uv tool install).",
+  "repository": "https://github.com/eSpecialized/reapermap",
+  "license": "MIT"
+}

@@ -83,6 +83,8 @@ jobs:
           assert plugin["version"] == version
           compatibility = json.loads(Path("plugins/reapermap/.codex-plugin/plugin.json").read_text())
           assert compatibility["version"] == version
+          claude = json.loads(Path("claude-plugins/privrepomap/.claude-plugin/plugin.json").read_text())
+          assert claude["version"] == version
           if os.environ["GITHUB_REF_TYPE"] == "tag":
               assert os.environ["GITHUB_REF_NAME"] == f"v{version}"
           PY
@@ -133,10 +135,34 @@ jobs:
           /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny network-outbound)' \
             installed/bin/python -I "$GITHUB_WORKSPACE/scripts/smoke-wheel.py"
 
+  uv-tool:
+    name: Install with uv tool and query offline
+    runs-on: ubuntu-latest
+    env:
+      TREE_SITTER_LANGUAGE_PACK_CACHE_DIR: ${{ runner.temp }}/grammars
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install from the checkout and run one-time setup
+        run: |
+          uv tool install --python 3.13 .
+          "$(uv tool dir --bin)/privrepomap" setup
+      - name: Check and query with network access disabled
+        run: |
+          bin=$(uv tool dir --bin)
+          cp -r tests/fixtures/languages/python "$RUNNER_TEMP/py"
+          sudo --preserve-env=HOME,TREE_SITTER_LANGUAGE_PACK_CACHE_DIR \
+            unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+            "$bin/privrepomap" setup --check
+          sudo --preserve-env=HOME,TREE_SITTER_LANGUAGE_PACK_CACHE_DIR \
+            unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+            "$bin/privrepomap" find Square --exact --root "$RUNNER_TEMP/py" | tee "$RUNNER_TEMP/find.txt"
+          grep -q shapes.py "$RUNNER_TEMP/find.txt"
+
   release:
     name: Publish tested release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [test, wheel]
+    needs: [test, wheel, uv-tool]
     runs-on: ubuntu-latest
     permissions:
       contents: write

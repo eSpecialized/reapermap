@@ -4,8 +4,23 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "privrepomap"
-version = "0.2.1"
+version = "0.3.0"
 description = "Private, offline, structural repository mapper (tree-sitter + PageRank). No network, no telemetry."
+readme = "README.md"
+authors = [{ name = "William R Thompson" }]
+keywords = ["repository-map", "code-navigation", "tree-sitter", "mcp", "offline", "pagerank", "claude-code", "codex"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+]
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
@@ -20,6 +35,12 @@ dependencies = [
     "tree-sitter-language-pack>=1.29.0",
 ]
 # NOTE: tiktoken is intentionally excluded. Token counting is done offline.
+
+[project.urls]
+Homepage = "https://github.com/eSpecialized/reapermap"
+Repository = "https://github.com/eSpecialized/reapermap"
+Issues = "https://github.com/eSpecialized/reapermap/issues"
+Changelog = "https://github.com/eSpecialized/reapermap/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest>=7.0"]
