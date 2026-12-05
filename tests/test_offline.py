@@ -155,7 +155,6 @@ def test_missing_grammar_is_skipped_not_downloaded(no_network, fixture_repo, mon
 
     monkeypatch.setattr(tslp, "get_language_cache_only", _miss)
     monkeypatch.setattr(rm, "_PARSER_QUERY_CACHE", {})
-    monkeypatch.setattr(rm, "_WARNED_MISSING_GRAMMARS", set())
     warnings = []
     mapper = RepoMap(map_tokens=2048, root=str(fixture_repo), file_reader_func=read_text,
                      output_handler_funcs={"info": lambda *a: None,
@@ -164,5 +163,6 @@ def test_missing_grammar_is_skipped_not_downloaded(no_network, fixture_repo, mon
     mapper.TAGS_CACHE = {}
     others = find_src_files(str(fixture_repo))
     mapper.get_repo_map(other_files=others)
-    assert any("privrepomap-fetch-grammars python" in w for w in warnings)
-    assert len([w for w in warnings if "not installed" in w]) == 1  # warned once
+    assert any("privrepomap-fetch-grammars python" in w
+               for w in mapper.missing_grammars.values())
+    assert not warnings

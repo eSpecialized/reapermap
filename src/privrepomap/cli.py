@@ -174,6 +174,12 @@ def main(argv: List[str] | None = None) -> int:
         return 1
 
     if map_content:
+        if args.verbose and repo_map.missing_grammars:
+            languages = ", ".join(sorted(repo_map.missing_grammars))
+            _tool_warning(
+                f"Skipped files because grammars are missing ({languages}); "
+                "run privrepomap-fetch-grammars with the needed languages."
+            )
         if args.verbose:
             tokens = repo_map.token_count(map_content)
             _tool_output(

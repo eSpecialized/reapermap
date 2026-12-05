@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 import os
 import signal
+import sqlite3
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .filescan import find_checkout, find_src_files
+from .filescan import find_checkout
 
-SESSION_MAP_MAX_FILES = 2_000
 SESSION_MAP_SECONDS = 3.5
 
 
@@ -33,24 +34,38 @@ def read_bound_checkout(checkout_file: Path) -> Path | None:
 
 
 def _startup_context(root: Path) -> dict:
-    files = find_src_files(str(root), max_files=SESSION_MAP_MAX_FILES + 1)
-    if len(files) > SESSION_MAP_MAX_FILES:
-        return {
-            "systemMessage": f"Reapermap skipped the startup map for this checkout. "
-            f"It has more than {SESSION_MAP_MAX_FILES:,} scannable files. "
-            "Use repo_map when you need an overview.",
-        }
-
-    from .repomap import RepoMap
-
-    mapper = RepoMap(
-        root=str(root), map_tokens=650, map_mul_no_files=1,
-        checkout_only=True,
-        output_handler_funcs={level: lambda _: None for level in ("info", "warning", "error")},
-    )
-    content, _ = mapper.get_repo_map(other_files=files)
-    if not content:
+    """Render a compact view from an existing index without scanning the repo."""
+    index_path = root / ".privrepomap" / "index.db"
+    if not index_path.is_file() or index_path.is_symlink():
         return {}
+    uri = f"{index_path.as_uri()}?mode=ro"
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as conn:
+            files = conn.execute(
+                "SELECT id, path FROM files WHERE lang IS NOT NULL "
+                "ORDER BY rank DESC LIMIT 12"
+            ).fetchall()
+            count = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+            if not files:
+                return {}
+            rows = []
+            for file_id, path in files:
+                symbols = conn.execute(
+                    "SELECT name, kind FROM symbols WHERE file_id=? AND kind IN "
+                    "('class','struct','protocol','interface','enum','actor','extension',"
+                    "'signal','function','method','autoload') ORDER BY "
+                    "CASE WHEN kind IN ('class','struct','protocol','interface','enum',"
+                    "'actor','autoload') THEN 0 WHEN kind='signal' THEN 1 ELSE 2 END, line LIMIT 8",
+                    (file_id,),
+                ).fetchall()
+                names = ", ".join(
+                    name if kind in ("function", "method") else f"{name} ({kind})"
+                    for name, kind in symbols
+                )
+                rows.append(f"  {path}: {names}")
+    except (OSError, sqlite3.Error):
+        return {}
+    content = f"Existing Reapermap index: {count} files.\n" + "\n".join(rows)
     return {
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",

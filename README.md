@@ -39,11 +39,12 @@ tree sitter language pack from
   downloads grammars on first use from native code (which a `socket` patch
   cannot see). privrepomap never calls that path at map time: install the
   grammars once with `privrepomap-fetch-grammars`, the only command that uses
-  the network. A grammar that is not installed is skipped with a warning.
+  the network. A grammar that is not installed is skipped and reported in verbose CLI
+  output or MCP results.
 - **Local, gitignored index.** The symbol index lives in `.privrepomap/index.db`
   (SQLite, stdlib). The directory carries its own `*` `.gitignore`, and
-  `claude-install` also adds it to the repo's `.gitignore`. The legacy map CLI's
-  tag cache lives in `.repomap.tags.cache.v3/`.
+  `claude-install` also adds it to the repo's `.gitignore`. Map tag caching is
+  in memory so opening a checkout never deserializes repository supplied data.
 
 ## Install
 
