@@ -307,14 +307,18 @@ def walk_indexable(directory: str, suffixes: Tuple[str, ...]):
             if is_secret_file(fname) or fname.endswith(SKIP_FILE_SUFFIXES):
                 continue
             abs_path = os.path.join(current, fname)
+            if os.path.islink(abs_path):
+                continue  # never follow file symlinks (target may be outside/ignored)
             if spec is not None and spec.match_file(os.path.relpath(abs_path, root)):
                 continue
             try:
-                if os.path.getsize(abs_path) > MAX_FILE_BYTES:
-                    continue
+                too_big = os.path.getsize(abs_path) > MAX_FILE_BYTES
             except OSError:
                 continue
-            if _looks_binary(abs_path):
+            if too_big or _looks_binary(abs_path):
+                # Not indexed now, but watched: an in-place rewrite into valid
+                # source changes its mtime and triggers a rescan.
+                watch.append(abs_path)
                 continue
             files.append(abs_path)
     return files, dirs, watch
@@ -323,6 +327,8 @@ def walk_indexable(directory: str, suffixes: Tuple[str, ...]):
 def is_index_candidate(abs_path: str, root: str, suffixes: Tuple[str, ...],
                        spec=False) -> bool:
     """Would :func:`walk_indexable` include this single file? (hook fast path)"""
+    if os.path.islink(abs_path):
+        return False
     rootp = Path(root).resolve()
     try:
         rel = Path(abs_path).resolve().relative_to(rootp)

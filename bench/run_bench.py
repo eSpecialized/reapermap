@@ -122,6 +122,26 @@ def _pct(xs, p):
     return round(xs[k], 1)
 
 
+def _measure(cmd, env, runs: int, ok_codes):
+    """Time cmd runs times. Returns (samples, hits, failures); hits is None when
+    no run succeeded, so a failed run is never reported as a measurement."""
+    samples, hits, failures = [], None, 0
+    for _ in range(runs):
+        ms, h, rc = _time(cmd, env)
+        if rc not in ok_codes:
+            failures += 1
+            continue
+        samples.append(ms)
+        hits = h
+    return samples, hits, failures
+
+
+def _best(cmd, env=None, runs: int = 3):
+    """Fastest successful run in ms, or None if every run failed."""
+    samples, _h, _f = _measure(cmd, env, runs, (0,))
+    return round(min(samples), 1) if samples else None
+
+
 def run(args) -> dict:
     corpus = Path(args.corpus).expanduser()
     queries = json.loads(QUERIES.read_text())
@@ -137,36 +157,33 @@ def run(args) -> dict:
             old = [py, "-m", "privrepomap.cli", "--root", str(repo_dir), str(repo_dir),
                    "--map-tokens", "1024"]
             _time(old, env)  # warm the old tag cache
-            rres["one_shot"]["before:map_1k_warm_ms"] = round(min(_time(old, env)[0] for _ in range(3)), 1)
+            rres["one_shot"]["before:map_1k_warm_ms"] = _best(old, env)
         if args.after:
             prm = str(Path(py).parent / "privrepomap")
-            ms, _, _ = _time([prm, "index", "--rebuild", "--root", str(repo_dir)])
-            rres["one_shot"]["after:index_cold_ms"] = round(ms, 1)
-            rres["one_shot"]["after:index_noop_ms"] = round(
-                min(_time([prm, "index", "--root", str(repo_dir)])[0] for _ in range(3)), 1)
+            rres["one_shot"]["after:index_cold_ms"] = _best(
+                [prm, "index", "--rebuild", "--root", str(repo_dir)], runs=1)
+            rres["one_shot"]["after:index_noop_ms"] = _best([prm, "index", "--root", str(repo_dir)])
             new = [prm, "map", "--root", str(repo_dir), "--map-tokens", "1024"]
             _time(new)
-            rres["one_shot"]["after:map_1k_warm_ms"] = round(min(_time(new)[0] for _ in range(3)), 1)
+            rres["one_shot"]["after:map_1k_warm_ms"] = _best(new)
         for name, mk in _tools(args, repo_dir).items():
             if qs:
                 cmd, env = mk(qs[0])
                 _time(cmd, env)  # warm caches / page cache
-            samples, hits, failures = [], [], 0
+            samples, per_query, failures = [], {}, 0
             ok_codes = (0, 1) if name in ("rg", "grep") else (0,)  # 1 = no match for rg/grep
             for q in qs:
                 cmd, env = mk(q)
-                for _ in range(args.runs):
-                    ms, h, rc = _time(cmd, env)
-                    if rc not in ok_codes:
-                        failures += 1
-                        continue
-                    samples.append(ms)
-                hits.append(h)
+                s, h, f = _measure(cmd, env, args.runs, ok_codes)
+                samples += s
+                failures += f
+                per_query[q] = h  # None: every run of this query failed
+            ok_hits = [h for h in per_query.values() if h is not None]
             rres["tools"][name] = {
                 "failures": failures,
                 "p50_ms": _pct(samples, 50), "p95_ms": _pct(samples, 95),
-                "mean_hits": round(statistics.mean(hits), 1) if hits else 0,
-                "per_query_hits": dict(zip(qs, hits)),
+                "mean_hits": round(statistics.mean(ok_hits), 1) if ok_hits else None,
+                "per_query_hits": per_query,
             }
             print(f"{repo:15} {name:15} p50={rres['tools'][name]['p50_ms']}ms "
                   f"p95={rres['tools'][name]['p95_ms']}ms hits={rres['tools'][name]['mean_hits']}",

@@ -71,6 +71,18 @@ _RULES: List[Tuple[Pattern[str], str]] = [
 ]
 
 
+def redact_keep_lines(text: str) -> str:
+    """Like redact(), but a masked multi-line secret keeps its line count,
+    so line numbers computed on the original text stay valid."""
+    if not text:
+        return text
+    for pattern, replacement in _RULES:
+        def _sub(m, _r=replacement):
+            return m.expand(_r) + "\n" * m.group(0).count("\n")
+        text = pattern.sub(_sub, text)
+    return text
+
+
 def redact(text: str) -> str:
     """Return ``text`` with recognized secrets masked.
 

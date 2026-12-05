@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from .index import Index, find_root
-from .redact import redact
+from .redact import redact, redact_keep_lines
 
 COMMANDS = (
     "find", "refs", "callers", "callees", "impls", "outline", "context",
@@ -85,7 +85,9 @@ def _redact_obj(obj):
 
 
 def _json_out(obj) -> None:
-    sys.stdout.write(redact(json.dumps(_redact_obj(obj), indent=1)) + "\n")
+    # Fields are redacted individually; a second pass over the serialized
+    # document could match across rows (e.g. a PEM header and footer).
+    sys.stdout.write(json.dumps(_redact_obj(obj), indent=1) + "\n")
 
 
 def _emit(args, rows: List[dict], fmt) -> None:
@@ -99,6 +101,15 @@ def _emit(args, rows: List[dict], fmt) -> None:
         _out(fmt(r))
     if len(rows) > args.limit:
         _out(f"... {len(rows) - args.limit} more (use -n {len(rows)})")
+
+
+def _no_match(args, msg: str) -> None:
+    """--json: an empty JSON result on stdout, the message on stderr."""
+    if args.json:
+        _json_out([])
+        _err(msg)
+    else:
+        _out(msg)
 
 
 def _defs_named(ix: Index, name: str, kinds: Optional[Sequence[str]] = None) -> List[dict]:
@@ -119,19 +130,28 @@ def _defs_named(ix: Index, name: str, kinds: Optional[Sequence[str]] = None) -> 
 # ---- commands -------------------------------------------------------------
 
 def cmd_find(ix: Index, args) -> int:
-    pat = args.name
+    container, pat = _split_qualified(args.name)
+    esc = pat.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     if args.exact:
-        rows = ix.symbols("s.name = ?", [pat], limit=5000)
+        where, params = "s.name = ?", [pat]
     elif any(c in pat for c in "*?["):
-        rows = ix.symbols("s.name GLOB ?", [pat], limit=5000)
+        where, params = "s.name GLOB ?", [pat]
     else:
-        esc = pat.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        rows = ix.symbols("s.name LIKE ? ESCAPE '\\'", [f"%{esc}%"], limit=5000)
+        where, params = "s.name LIKE ? ESCAPE '\\'", [f"%{esc}%"]
+    if container:  # Type.member
+        where += " AND s.container = ?"
+        params.append(container)
     if not pat.startswith("res://"):
-        rows = [r for r in rows if r["kind"] != "resource"]
+        where += " AND s.kind <> 'resource'"
     if args.kind:
-        kinds = set(args.kind.split(","))
-        rows = [r for r in rows if r["kind"] in kinds]
+        kinds = args.kind.split(",")
+        where += " AND s.kind IN (%s)" % ",".join("?" * len(kinds))
+        params.extend(kinds)
+    # Filter and order in SQL so the candidate cap keeps the best matches.
+    where += (" ORDER BY CASE WHEN s.name = ? THEN 0 WHEN lower(s.name) = lower(?) THEN 1"
+              " WHEN s.name LIKE ? ESCAPE '\\' THEN 2 ELSE 3 END, f.rank DESC")
+    params += [pat, pat, f"{esc}%"]
+    rows = ix.symbols(where, params, limit=5000)
     low = pat.lower()
 
     def key(r):
@@ -216,7 +236,7 @@ def _callees_of(ix: Index, d: dict) -> List[dict]:
 def cmd_callees(ix: Index, args) -> int:
     defs = _defs_named(ix, args.name, CALLABLE_KINDS)
     if not defs:
-        _out(f"(no function/method named {args.name})")
+        _no_match(args, f"(no function/method named {args.name})")
         return 1
     result = []
     for d in defs[:5]:
@@ -283,6 +303,8 @@ def _resolve_file(ix: Index, path: str) -> Optional[str]:
 def cmd_outline(ix: Index, args) -> int:
     rel = _resolve_file(ix, args.file)
     if rel is None:
+        if args.json:
+            _json_out([])
         _err(f"not an indexed file: {args.file}")
         return 1
     rows = ix.symbols("f.path = ? AND s.kind <> 'resource' ORDER BY s.line", [rel], limit=5000)
@@ -299,17 +321,18 @@ def cmd_context(ix: Index, args) -> int:
     defs = _defs_named(ix, args.name)
     defs = [d for d in defs if d["kind"] != "resource"]
     if not defs:
-        _out(f"(no definition named {args.name}; try: privrepomap find {args.name})")
+        _no_match(args, f"(no definition named {args.name}; try: privrepomap find {args.name})")
         return 1
     result = []
     for d in defs[: args.defs]:
-        code = read_text(str(ix.root / d["file"])) or ""
+        # Redact the whole file before slicing: a cut-off PEM block would no
+        # longer match. Line counts are preserved so numbering stays right.
+        code = redact_keep_lines(read_text(str(ix.root / d["file"])) or "")
         lines = code.splitlines()
         end = min(d["end_line"], d["line"] + args.lines - 1)
         body = lines[d["line"] - 1: end]
         item = {"def": f"{d['file']}:{d['line']}-{d['end_line']}", "kind": d["kind"],
-                # Redact the block as a whole so multi-line secrets (PEM bodies) match.
-                "name": _qual(d), "source": redact("\n".join(body)),
+                "start": d["line"], "name": _qual(d), "source": redact("\n".join(body)),
                 "truncated": d["end_line"] > end}
         cal = _ref_rows(ix, d["name"], CALL_KINDS)
         item["callers"] = [f"{r['file']}:{r['line']} in {r['scope'] or '?'}" for r in cal[:12]]
@@ -328,7 +351,7 @@ def cmd_context(ix: Index, args) -> int:
     for it in result:
         _out(f"== {it['kind']} {it['name']}  {it['def']}")
         for i, ln in enumerate(it["source"].splitlines()):
-            _out(f"{int(it['def'].split(':')[1].split('-')[0]) + i:>5}| {ln}")
+            _out(f"{it['start'] + i:>5}| {ln}")
         if it["truncated"]:
             _out("     | ... (truncated; --lines N for more)")
         if it.get("members"):
@@ -507,7 +530,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     t0 = time.perf_counter()
     # An explicit --root is used as given; otherwise search upward from cwd.
     root = Path(args.root).resolve() if args.root else find_root()
-    ix = Index(str(root))
+    try:
+        ix = Index(str(root))
+    except RuntimeError as exc:
+        _err(str(exc))
+        return 2
     try:
         if args.cmd == "index":
             ix.refresh(full=True, rebuild=args.rebuild)

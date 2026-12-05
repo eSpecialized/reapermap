@@ -13,6 +13,7 @@ grep_ast's renderer. No network access.
 
 from __future__ import annotations
 
+import os
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from . import godot
@@ -20,7 +21,7 @@ from .grammars import GrammarNotInstalled, load_language
 from .scm import get_scm_fname
 
 # Bump when extraction output changes; stale index rows are then rebuilt.
-EXTRACTOR_VERSION = 4
+EXTRACTOR_VERSION = 5
 
 
 class Sym(NamedTuple):
@@ -114,22 +115,34 @@ def _warn_once(key: str, msg: str) -> None:
         sys.stderr.write(f"privrepomap: {msg}\n")
 
 
+def _scm_identity(scm: Optional[str]):
+    if not scm:
+        return None
+    try:
+        st = os.stat(scm)
+    except OSError:
+        return None
+    return (scm, st.st_size, st.st_mtime_ns)
+
+
 def _parser_and_query(lang: str):
+    """Compiled (Parser, Query) for lang, recompiled when its .scm changes."""
+    scm = get_scm_fname(lang)
+    ident = _scm_identity(scm)
     cached = _PARSER_QUERY_CACHE.get(lang)
-    if cached is not None:
-        return cached
+    if cached is not None and cached[0] == ident:
+        return cached[1]
     from tree_sitter import Parser, Query
 
     from .filescan import read_text
 
-    scm = get_scm_fname(lang)
     text = read_text(scm, silent=True) if scm else None
     if not text:
-        _PARSER_QUERY_CACHE[lang] = (None, None)
+        _PARSER_QUERY_CACHE[lang] = (ident, (None, None))
         return None, None
     language = load_language(lang)  # may raise GrammarNotInstalled
     pq = (Parser(language), Query(language, text))
-    _PARSER_QUERY_CACHE[lang] = pq
+    _PARSER_QUERY_CACHE[lang] = (ident, pq)
     return pq
 
 
@@ -158,6 +171,15 @@ def _has_local_ancestor(node) -> bool:
             return False
         cur = cur.parent
     return False
+
+
+def _is_last_type_id(node) -> bool:
+    """For Outer.Inner (a user_type with several type_identifiers): is node Inner?"""
+    parent = node.parent
+    if parent is None or parent.type != "user_type":
+        return True
+    ids = [c for c in parent.named_children if c.type == "type_identifier"]
+    return not ids or ids[-1].id == node.id
 
 
 def _swift_decl_kind(node) -> Optional[str]:
@@ -241,6 +263,8 @@ def _tree_sitter(lang, code, lines, parser, query):
                 seen_names.add(key)
                 dn = _def_node(n)
                 k = kind
+                if lang == "swift" and kind == "extension" and not _is_last_type_id(n):
+                    continue  # extension Outer.Inner extends Inner, not Outer
                 if lang == "swift":
                     if dn.type == "class_declaration":
                         k = "extension" if kind == "extension" else (_swift_decl_kind(dn) or kind)
@@ -260,35 +284,55 @@ def _tree_sitter(lang, code, lines, parser, query):
                 if n.type == "constructor_definition":
                     pending.append((n, "_init", "constructor"))
 
-    # Containers need every def node known first.
-    def_kind_by_id = {dn.id: (name, k) for dn, name, k in pending}
+    # JS: const run = function worker() {...}: the binding is the callable;
+    # the inner name is only visible inside the body. Keep one def (the binding)
+    # so calls in the body get it as their scope.
+    binding_ids = {dn.id for dn, _n, _k in pending}
+    pending = [(dn, name, k) for dn, name, k in pending
+               if not (dn.type in ("function_expression", "generator_function")
+                       and dn.parent is not None and dn.parent.id in binding_ids)]
 
-    def _container(node) -> str:
+    # Process outer definitions first so each def knows its lexical owner.
+    pending.sort(key=lambda p: (p[0].start_byte, -p[0].end_byte))
+    info: Dict[int, Tuple[str, str]] = {}  # def node id -> (qualified name, kind)
+
+    def _owner(node):
         cur = node.parent
         while cur is not None:
-            hit = def_kind_by_id.get(cur.id)
-            if hit and hit[1] in TYPE_KINDS:
-                return hit[0]
+            hit = info.get(cur.id)
+            if hit:
+                return hit
             cur = cur.parent
-        return file_class
+        return None
 
-    defs: Dict[int, Tuple[str, str]] = {}  # def node id -> (qualified name, kind)
+    defs: Dict[int, Tuple[str, str]] = {}  # scope-capable def node id -> (qualified, kind)
     syms: List[Sym] = []
     for dn, name, k in pending:
         if lang == "gdscript" and dn.type == "class_name_statement":
             end_line = len(lines) or 1
             container = ""
+            owner_kind = None
         else:
             end_line = dn.end_point[0] + 1
-            container = "" if (name == file_class and k == "class") else _container(dn)
-        if k == "function" and container:
+            owner = _owner(dn)
+            if owner is None:
+                container = "" if (name == file_class and k == "class") else file_class
+                owner_kind = "class" if container else None
+            else:
+                # A type owner contributes its own name; a callable owner its
+                # qualified name (lexical nesting: A.m.inner).
+                container = owner[0].rpartition(".")[2] if owner[1] in TYPE_KINDS else owner[0]
+                owner_kind = owner[1]
+        if k == "function" and owner_kind in TYPE_KINDS:
             k = "method"
         if lang == "gdscript" and name == "_init" and k in ("function", "method"):
             k = "constructor"  # inner-class _init parses as a plain function_definition
         syms.append(Sym(name, k, dn.start_point[0] + 1, end_line, container,
                         _signature(dn, lines)))
+        qual = f"{container}.{name}" if container else name
+        info[dn.id] = (qual, k)
         if k in SCOPE_KINDS:
-            defs[dn.id] = (f"{container}.{name}" if container else name, k)
+            defs[dn.id] = (qual, k)
 
     def _scope(node) -> str:
         cur = node.parent
@@ -311,6 +355,8 @@ def _tree_sitter(lang, code, lines, parser, query):
             k = kind
             if lang == "gdscript":
                 k = _gdscript_ref_kind(n, k, extra, lines, _scope)
+            elif lang == "swift" and k == "inherits" and not _is_last_type_id(n):
+                k = "type"  # class C: Outer.Base inherits Base; Outer is just a type ref
             elif lang == "swift" and k == "call" and n.parent is not None \
                     and n.parent.type == "navigation_suffix":
                 nav = n.parent.parent
@@ -363,11 +409,13 @@ def _gdscript_ref_kind(n, kind, extra, lines, scope_fn) -> str:
                 and _txt(owner.named_children[0]) in _GD_CONNECT:
             return "connect"
         return "arg"
-    # emit_signal("name", ...) / connect("name", ...): string signal names.
-    if parent.type == "call" and _txt(n) in ("emit_signal", "connect") \
+    # emit_signal("name", ...) / connect("name", ...), also self.emit_signal(...)
+    # and StringName literals (&"name"): string signal names.
+    if parent.type in ("call", "attribute_call") and _txt(n) in ("emit_signal", "connect") \
             and parent.named_children and parent.named_children[0].id == n.id:
         args = n.next_named_sibling
-        if args is not None and args.named_children and args.named_children[0].type == "string":
+        if args is not None and args.named_children \
+                and args.named_children[0].type in ("string", "string_name"):
             sig = _txt(args.named_children[0]).strip("\"'&^")
             if sig.isidentifier():
                 row = n.start_point[0]

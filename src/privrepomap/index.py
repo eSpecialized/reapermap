@@ -150,6 +150,9 @@ class Index:
         self.db_path = Path(db_path) if db_path else self.root / INDEX_DIRNAME / DB_NAME
         # The index holds copies of source lines: keep it owner-only, like a
         # private checkout (dir 0700, db 0600; SQLite gives -wal/-shm the db's mode).
+        if db_path is None and self.db_path.parent.is_symlink():
+            # Never chmod / write through a link to some other directory.
+            raise RuntimeError(f"{self.db_path.parent} is a symlink; refusing to use it as the index dir")
         self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if db_path is None:
             try:
@@ -376,8 +379,11 @@ class Index:
             (prefix.replace("%", "\\%").replace("_", "\\_") + "%",))
             if "/" not in p[len(prefix):]}
         watched_dirs = {p for (p,) in self.conn.execute("SELECT path FROM watched WHERE is_dir=1")}
+        watched_files = {p for (p,) in self.conn.execute("SELECT path FROM watched WHERE is_dir=0")}
         seen_files = set()
         for e in entries:
+            if e.name in (".gitignore", "project.godot") and prefix + e.name not in watched_files:
+                return False  # a new config file needs the full rescan
             rel = prefix + e.name
             if e.is_dir(follow_symlinks=False):
                 if rel in watched_dirs:
@@ -399,14 +405,14 @@ class Index:
             return
         from . import godot
         from .extract import extract, lang_for
-        from .filescan import read_text
+        from .filescan import _looks_binary, read_text
 
         for abs_p, rel in items:
             try:
                 st = os.stat(abs_p)
             except OSError:
                 continue
-            code = read_text(abs_p)
+            code = None if _looks_binary(abs_p) else read_text(abs_p)
             if code is None:
                 # No longer readable/eligible (e.g. grew past the size cap):
                 # drop stale rows rather than keep serving them.

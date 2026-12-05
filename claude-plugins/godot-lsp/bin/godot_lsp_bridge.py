@@ -101,7 +101,7 @@ def autostart(project):
     godot = os.environ.get("GODOT_BIN", "/Applications/Godot.app/Contents/MacOS/Godot")
     log("starting headless Godot editor for %s on port %d" % (project, PORT))
     try:
-        subprocess.Popen([godot, "--editor", "--headless", "--path", str(project),
+        proc = subprocess.Popen([godot, "--editor", "--headless", "--path", str(project),
                           "--lsp-port", str(PORT)],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
@@ -113,6 +113,9 @@ def autostart(project):
         s = connect()
         if s:
             return s
+        if proc.poll() is not None:  # exited without opening the port
+            log("Godot exited (code %s) before opening the LSP port" % proc.returncode)
+            return None
     return None
 
 

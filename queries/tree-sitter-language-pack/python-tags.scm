@@ -25,6 +25,10 @@
 ; Type annotations
 (type (identifier) @name.reference.type) @reference.type
 
+; from x import a as b (the source name is what a change to x.a affects)
+(import_from_statement
+  name: (aliased_import name: (dotted_name (identifier) @name.reference.import))) @reference.import
+
 ; from x import a, b
 (import_from_statement
   name: (dotted_name (identifier) @name.reference.import)) @reference.import
