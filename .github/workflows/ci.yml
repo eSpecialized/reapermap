@@ -126,11 +126,12 @@ jobs:
             unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
             "$RUNNER_TEMP/installed/bin/python" -I "$GITHUB_WORKSPACE/scripts/smoke-wheel.py"
 
-      - name: Exercise CLI and MCP on macOS
+      - name: Exercise CLI and MCP with outbound networking disabled on macOS
         if: runner.os == 'macOS'
         run: |
           cd "$RUNNER_TEMP"
-          installed/bin/python -I "$GITHUB_WORKSPACE/scripts/smoke-wheel.py"
+          /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny network-outbound)' \
+            installed/bin/python -I "$GITHUB_WORKSPACE/scripts/smoke-wheel.py"
 
   release:
     name: Publish tested release

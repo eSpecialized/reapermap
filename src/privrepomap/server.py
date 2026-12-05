@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import logging
 import os
 from pathlib import Path
@@ -26,6 +25,7 @@ os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 
 from fastmcp import FastMCP, settings
 
+from .codex import read_bound_checkout
 from .filescan import find_checkout, find_src_files, is_test_path, read_text
 from .langs import LINK_PREFIXES, is_link_name
 from .redact import redact
@@ -54,9 +54,8 @@ def _token_counter(text: str) -> int:
 def _request_root(project_root: str, *file_lists: Optional[List[str]]) -> Path:
     root = Path(project_root).resolve()
     if _checkout_file is not None:
-        try:
-            boundary = Path(json.loads(_checkout_file.read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError):
+        boundary = read_bound_checkout(_checkout_file)
+        if boundary is None:
             raise ValueError("Run the plugin's bin/reapermap bind from the active Git checkout.")
         if root != boundary or find_checkout(str(root)) != boundary:
             raise ValueError(f"Use the bound Git checkout as project_root: {boundary}. "

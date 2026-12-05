@@ -24,10 +24,10 @@ with open(sys.argv[1], encoding="utf-8") as manifest:
     exit 1
 fi
 
-if [ "$mode" = session-start ]; then
-    exec "$python" -I -m privrepomap.codex
-fi
 checkout="$runtime/reapermap-checkout.json"
+if [ "$mode" = session-start ]; then
+    exec "$python" -I -m privrepomap.codex --session-start "$checkout"
+fi
 if [ "$mode" = bind ]; then
     exec "$python" -I -m privrepomap.codex --bind "$checkout"
 fi

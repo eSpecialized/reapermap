@@ -375,6 +375,7 @@ def find_src_files(
     include_globs: Optional[List[str]] = None,
     exclude_globs: Optional[List[str]] = None,
     source_only: bool = False,
+    max_files: Optional[int] = None,
 ) -> List[str]:
     """Return absolute paths of scannable source files under ``directory``.
 
@@ -393,6 +394,7 @@ def find_src_files(
     * ``exclude_globs`` — drop files whose relative path or basename matches any
       pattern.
     * ``source_only`` — drop files classified as tests by :func:`is_test_path`.
+    * ``max_files`` — stop once this many eligible files have been found.
     """
     include_globs = include_globs or None
     exclude_globs = exclude_globs or None
@@ -454,6 +456,8 @@ def find_src_files(
                 continue
 
             src_files.append(abs_path)
+            if max_files is not None and len(src_files) >= max_files:
+                return src_files
 
     return src_files
 

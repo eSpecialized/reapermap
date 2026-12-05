@@ -143,13 +143,15 @@ cd /path/to/your/git/checkout
 Open a Codex chat in the bound checkout. Use the `repo-navigation` skill for
 indexed CLI commands, `repo_map` for an overview, and `search_identifiers` for
 ranked definitions and references. Pass the checkout's absolute root as
-`project_root`. Run `bind` again from a different checkout to switch the MCP
-scope for this local runtime.
+`project_root`. A local runtime has one binding shared across Codex chats.
+Rebinding takes effect on the next MCP request, including requests from
+existing chats. Chats in the previous checkout can still use the indexed CLI.
 
 For a compact map when a chat starts, review and trust Reapermap's
-`SessionStart` hook under **Settings → Hooks**. Codex skips untrusted hooks
-and stops this hook after five seconds. File changes are picked up by the next
-indexed CLI query.
+`SessionStart` hook under **Settings → Hooks**. It scans the bound checkout
+only. The hook reports when it skips a map after finding more than 2,000
+scannable files or reaching its 3.5-second scan budget. Use `repo_map` on demand
+for larger checkouts. File changes are picked up by the next indexed CLI query.
 
 ## Claude Code integration (hooks + skill)
 
