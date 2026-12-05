@@ -30,3 +30,4 @@ env/
 
 # OS / editor
 .DS_Store
+.ai/*

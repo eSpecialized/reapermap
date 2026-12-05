@@ -35,15 +35,42 @@ tree sitter language pack from
 - **Output redaction.** All rendered output is passed through regex redaction
   for AWS/GitHub/Slack/Google/Stripe/OpenAI keys, JWTs, bearer tokens, PEM
   private keys, and generic `key=secret` assignments.
+- **Grammars load from the local cache only.** `tree-sitter-language-pack` 1.x
+  downloads grammars on first use from native code (which a `socket` patch
+  cannot see). privrepomap never calls that path at map time: install the
+  grammars once with `privrepomap-fetch-grammars`, the only command that uses
+  the network. A grammar that is not installed is skipped with a warning.
 - **Local, gitignored cache.** Tag cache lives in
-  `.repomap.tags.cache.v1/` and is gitignored.
+  `.repomap.tags.cache.v3/` and is gitignored.
 
 ## Install
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
+
+# One-time, explicit grammar install (the only step that uses the network).
+privrepomap-fetch-grammars                  # every language with a tags query
+privrepomap-fetch-grammars gdscript swift   # or just the ones you need
+privrepomap-fetch-grammars --list           # what is installed
 ```
+
+## Godot projects
+
+`.gd` files are parsed with a GDScript tags query: `class_name`, inner classes,
+functions, signals, consts, enums, and member `var`s (`@export`/`@onready`
+included; function locals are not). Godot wiring that no single file shows is
+added by `godot.py`, for any file under a directory with `project.godot`:
+
+- **Autoloads**: `Game="*res://scripts/game.gd"` makes `Game.now()` link to `game.gd`.
+- **Resource paths**: `preload("res://...")`, `load(...)`, `extends "res://..."`
+  and other `"res://..."` literals link to the file.
+- **Scenes** (`.tscn`/`.tres`): `ext_resource` scripts and `[connection]`
+  signal/handler names become references, so scenes count as callers.
+
+`.godot/`, `*.import` and `*.uid` are skipped; `export_credentials.cfg` is
+treated as a secret file. `search_identifiers` takes a `res://` path as a query
+to find a file by its Godot path.
 
 ## CLI usage
 

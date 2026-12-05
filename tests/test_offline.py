@@ -43,3 +43,112 @@ def test_map_generation_offline(no_network, fixture_repo):
     map_content, report = mapper.get_repo_map(other_files=others)
     assert map_content is not None
     assert report.definition_matches > 0
+
+
+def _spy_download_paths(monkeypatch):
+    """Replace every network-capable loader with a call recorder.
+
+    Recording (rather than raising) matters: the renderer catches exceptions
+    and falls back to plain text, which would hide a raised blocker.
+    """
+    import grep_ast.grep_ast as ga
+    import grep_ast.tsl as gtsl
+    import tree_sitter_language_pack as tslp
+
+    calls = []
+
+    def _spy(name):
+        def _record(*a, **_k):
+            calls.append((name, a))
+            raise AssertionError(f"{name} download path was used")
+        return _record
+
+    for mod, attr in ((tslp, "get_language"), (tslp, "get_parser"), (tslp, "download"),
+                      (gtsl, "get_language"), (gtsl, "get_parser"), (ga, "get_parser")):
+        monkeypatch.setattr(mod, attr, _spy(f"{mod.__name__}.{attr}"), raising=False)
+    return calls
+
+
+def test_grammars_load_cache_only(no_network, fixture_repo, monkeypatch):
+    """The downloading loader must never be called at map time, including
+    by the renderer (grep_ast ``TreeContext``) when the grammar is installed.
+
+    tree-sitter-language-pack downloads from native code, which the socket
+    patch above cannot see, so assert on the API boundary instead.
+    """
+    calls = _spy_download_paths(monkeypatch)
+    mapper = RepoMap(map_tokens=2048, root=str(fixture_repo), file_reader_func=read_text,
+                     output_handler_funcs={"info": lambda *a: None,
+                                           "warning": lambda *a: None,
+                                           "error": lambda *a: None})
+    map_content, report = mapper.get_repo_map(other_files=find_src_files(str(fixture_repo)))
+    assert report.definition_matches > 0
+    assert calls == []
+    # Rendered through TreeContext (scope-aware "⋮" elisions), not the
+    # plain-text "NNNN: line" fallback.
+    assert "def greet(name):" in map_content
+    assert "   1: " not in map_content
+
+
+def test_old_pack_without_cache_only_api_is_refused(monkeypatch):
+    """A 1.x pack lacking get_language_cache_only downloads on use: refuse it."""
+    import tree_sitter_language_pack as tslp
+
+    from privrepomap import grammars
+
+    calls = _spy_download_paths(monkeypatch)
+    monkeypatch.delattr(tslp, "get_language_cache_only")
+    monkeypatch.setattr(grammars, "_pack_major_version", lambda: 1)
+    with pytest.raises(grammars.GrammarNotInstalled):
+        grammars.load_language("python")
+    assert calls == []
+
+
+def test_grammar_installed_after_scan_is_picked_up(no_network, fixture_repo, monkeypatch):
+    """A scan before installing a grammar must not poison the tags cache."""
+    import tree_sitter_language_pack as tslp
+
+    from privrepomap import repomap as rm
+
+    quiet = {"info": lambda *a: None, "warning": lambda *a: None, "error": lambda *a: None}
+    main_py = str(fixture_repo / "main.py")
+
+    def _miss(name):
+        raise tslp.CacheMissError(name)
+
+    with monkeypatch.context() as m:
+        m.setattr(tslp, "get_language_cache_only", _miss)
+        m.setattr(rm, "_PARSER_QUERY_CACHE", {})
+        running = RepoMap(root=str(fixture_repo), file_reader_func=read_text,
+                          output_handler_funcs=quiet)
+        assert running.get_tags(main_py, "main.py") == []
+
+    # "Installed" now: a fresh process sharing the on-disk cache sees the tags...
+    fresh = RepoMap(root=str(fixture_repo), file_reader_func=read_text,
+                    output_handler_funcs=quiet)
+    assert "run" in {t.name for t in fresh.get_tags(main_py, "main.py") if t.kind == "def"}
+    # ...and so does the long-running process that missed before.
+    assert "run" in {t.name for t in running.get_tags(main_py, "main.py") if t.kind == "def"}
+
+
+def test_missing_grammar_is_skipped_not_downloaded(no_network, fixture_repo, monkeypatch):
+    import tree_sitter_language_pack as tslp
+
+    from privrepomap import repomap as rm
+
+    def _miss(name):
+        raise tslp.CacheMissError(name)
+
+    monkeypatch.setattr(tslp, "get_language_cache_only", _miss)
+    monkeypatch.setattr(rm, "_PARSER_QUERY_CACHE", {})
+    monkeypatch.setattr(rm, "_WARNED_MISSING_GRAMMARS", set())
+    warnings = []
+    mapper = RepoMap(map_tokens=2048, root=str(fixture_repo), file_reader_func=read_text,
+                     output_handler_funcs={"info": lambda *a: None,
+                                           "warning": warnings.append,
+                                           "error": lambda *a: None})
+    mapper.TAGS_CACHE = {}
+    others = find_src_files(str(fixture_repo))
+    mapper.get_repo_map(other_files=others)
+    assert any("privrepomap-fetch-grammars python" in w for w in warnings)
+    assert len([w for w in warnings if "not installed" in w]) == 1  # warned once

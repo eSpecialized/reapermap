@@ -43,6 +43,9 @@ SKIP_DIRS = {
     ".next", ".nuxt", ".svelte-kit", "coverage", ".coverage", "htmlcov",
     "tmp", "temp", "logs", ".gradle", ".mvn", "vendor", "third_party",
     ".direnv", ".devenv", "result", "dist-newstyle",
+    # Godot editor caches (Godot 4 / Godot 3). Hidden-dir pruning already
+    # covers them; listed explicitly so intent survives refactors.
+    ".godot", ".import",
 }
 
 _SKIP_DIRS_LOWER: Set[str] = {s.lower() for s in SKIP_DIRS}
@@ -73,11 +76,16 @@ SECRET_BASENAMES = {
     ".env",
     "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
     ".npmrc", ".pypirc", ".netrc",
+    # Godot 4 keeps export keystore passwords here (normally under .godot/).
+    "export_credentials.cfg",
 }
 SECRET_PREFIXES = ("credentials", ".env.")
 SECRET_SUFFIXES = (".pem", ".key", ".pfx", ".p12", ".keystore", ".jks")
 # ``.env.example`` is safe (no real secrets) and conventionally useful.
 SECRET_ALLOWLIST = {".env.example", ".env.sample", ".env.template"}
+
+# Generated metadata sidecars with no structural value (Godot import/uid files).
+SKIP_FILE_SUFFIXES = (".import", ".uid")
 
 # Skip files larger than this (bytes) to avoid loading generated/blob content.
 MAX_FILE_BYTES = 1_000_000
@@ -323,6 +331,8 @@ def find_src_files(
 
         for fname in files:
             if is_secret_file(fname):
+                continue
+            if fname.endswith(SKIP_FILE_SUFFIXES):
                 continue
             abs_path = os.path.join(current, fname)
             rel_path = os.path.relpath(abs_path, root)

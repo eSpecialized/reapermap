@@ -38,7 +38,7 @@ Authentication, authorization, isolation, and process sandboxing are caller/envi
 - **Sample env allowlist:** `.env.example`, `.env.sample`, and `.env.template` are allowed because they are commonly useful documentation/config samples.
 - **Size cap:** files over 1 MB are skipped by scanner/read helpers.
 - **Binary detection:** files with NUL bytes in the initial sniff are skipped.
-- **Local cache:** tags are cached in `.repomap.tags.cache.v1/`, which is also excluded from scans.
+- **Local cache:** tags are cached in `.repomap.tags.cache.v2/`, which is also excluded from scans.
 - **Output redaction:** all returned map output passes through `redact`; identifier search contexts are redacted too.
 - **Tests:** offline behavior, redaction, scanner filtering, token budgeting, and map generation are covered in `tests/`.
 

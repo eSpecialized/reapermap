@@ -15,7 +15,8 @@ dependencies = [
     "pathspec>=0.12.0",
     "pygments>=2.14.0",
     "tree-sitter>=0.20.0",
-    "tree-sitter-language-pack>=0.4.0",
+    # >= 1.29 for get_language_cache_only (older 1.x packs download on first use).
+    "tree-sitter-language-pack>=1.29.0",
 ]
 # NOTE: tiktoken is intentionally excluded. Token counting is done offline.
 
@@ -27,6 +28,7 @@ dev = ["pytest>=7.0", "ruff>=0.8.0"]
 [project.scripts]
 privrepomap = "privrepomap.cli:main"
 privrepomap-mcp = "privrepomap.server:main"
+privrepomap-fetch-grammars = "privrepomap.grammars:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
