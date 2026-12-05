@@ -19,6 +19,7 @@ The package name is `privrepomap`; the repo directory is `reapermap`.
 # Setup (editable install into a venv)
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[test]"
+privrepomap-fetch-grammars python swift javascript gdscript   # once; the only networked step
 
 # Run CLI
 privrepomap .                              # map cwd, 8192-token budget
@@ -44,6 +45,13 @@ flows from this, and it is enforced by `tests/test_offline.py`, which monkeypatc
 adding code, do not introduce anything that touches the network at import or runtime.
 
 Concrete consequences to preserve:
+- **Grammars are cache-only at map time.** `tree-sitter-language-pack` 1.x downloads
+  grammars from *native* code on first use, which the `socket` monkeypatch cannot see.
+  All grammar loads go through `grammars.load_language()` (`get_language_cache_only`),
+  and `render_tree()` only uses `grep_ast.TreeContext` (which calls `get_parser`) when
+  the grammar is already installed. Never call `tslp.get_language`/`get_parser`
+  directly. `privrepomap-fetch-grammars` is the one command allowed to download; CI
+  runs it before the tests.
 - **No `tiktoken`.** Token counting is a local estimate in `tokenizer.py` (heuristic
   ~4 chars/token, or a Pygments-lexer count). `tiktoken` downloads its vocab on first
   use, so it is intentionally excluded from `pyproject.toml`.
@@ -68,13 +76,19 @@ file to read first.
    file under `queries/`. Queries live in two collections (`tree-sitter-language-pack`,
    then `tree-sitter-languages`); the env var `PRIVREPOMAP_QUERIES` overrides the
    location. To support a new language you add its entry to `SCM_FILES` **and** ship the
-   `.scm` file.
+   `.scm` file. Then install its grammar locally with `privrepomap-fetch-grammars <lang>`.
+2b. **`godot.py`** — for files under a `project.godot`, adds tags tree-sitter cannot
+   see: each file *defines* its `res://` path, an autoloaded script *defines* its
+   autoload name, `"res://..."` literals and `.tscn`/`.tres` `ext_resource`s
+   *reference* paths, and scene `[connection]`s *reference* signal and method names.
+   `res://` tags are graph-only: they are filtered out of the rendered map and out of
+   `search_identifiers` unless the query is a `res://` path.
 3. **`repomap.py` tag extraction** — `get_tags_raw()` parses each file with the pure
    `tree_sitter` `Parser` + `Query` API (NOT the language-pack's native parser, whose
    trees are incompatible with `tree_sitter.Query`) and emits `Tag(rel_fname, fname,
    line, name, kind)` where `kind` is `"def"` or `"ref"`. Parsers/queries are cached per
    language in `_PARSER_QUERY_CACHE`; per-file tags are cached on disk in
-   `.repomap.tags.cache.v1/` (diskcache, keyed by mtime). On any `sqlite3` error the
+   `.repomap.tags.cache.v2/` (diskcache, keyed by mtime). On any `sqlite3` error the
    cache is wiped and rebuilt via `tags_cache_error()`.
 4. **`repomap.py` ranking** — `get_ranked_tags()` builds a `networkx.MultiDiGraph`
    where an edge goes from a file that *references* an identifier to a file that

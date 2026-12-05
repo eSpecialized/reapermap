@@ -43,3 +43,49 @@ def test_map_generation_offline(no_network, fixture_repo):
     map_content, report = mapper.get_repo_map(other_files=others)
     assert map_content is not None
     assert report.definition_matches > 0
+
+
+def test_grammars_load_cache_only(no_network, fixture_repo, monkeypatch):
+    """The downloading loader must never be called at map time.
+
+    tree-sitter-language-pack downloads from native code, which the socket
+    patch above cannot see, so assert on the API boundary instead.
+    """
+    import tree_sitter_language_pack as tslp
+
+    def _no_download(*_a, **_k):
+        raise AssertionError("tree_sitter_language_pack download path was used")
+
+    monkeypatch.setattr(tslp, "get_language", _no_download)
+    monkeypatch.setattr(tslp, "get_parser", _no_download)
+    monkeypatch.setattr(tslp, "download", _no_download, raising=False)
+    import grep_ast.grep_ast as ga
+    import grep_ast.tsl as gtsl
+    monkeypatch.setattr(gtsl, "get_language", _no_download)
+    monkeypatch.setattr(gtsl, "get_parser", _no_download)
+    monkeypatch.setattr(ga, "get_parser", _no_download)
+
+    test_map_generation_offline(None, fixture_repo)
+
+
+def test_missing_grammar_is_skipped_not_downloaded(no_network, fixture_repo, monkeypatch):
+    import tree_sitter_language_pack as tslp
+
+    from privrepomap import repomap as rm
+
+    def _miss(name):
+        raise tslp.CacheMissError(name)
+
+    monkeypatch.setattr(tslp, "get_language_cache_only", _miss)
+    monkeypatch.setattr(rm, "_PARSER_QUERY_CACHE", {})
+    monkeypatch.setattr(rm, "_MISSING_GRAMMARS", set())
+    warnings = []
+    mapper = RepoMap(map_tokens=2048, root=str(fixture_repo), file_reader_func=read_text,
+                     output_handler_funcs={"info": lambda *a: None,
+                                           "warning": warnings.append,
+                                           "error": lambda *a: None})
+    mapper.TAGS_CACHE = {}
+    others = find_src_files(str(fixture_repo))
+    mapper.get_repo_map(other_files=others)
+    assert any("privrepomap-fetch-grammars python" in w for w in warnings)
+    assert len([w for w in warnings if "not installed" in w]) == 1  # warned once

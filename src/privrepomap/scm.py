@@ -24,6 +24,7 @@ SCM_FILES = {
     "elisp": "elisp-tags.scm",
     "elixir": "elixir-tags.scm",
     "elm": "elm-tags.scm",
+    "gdscript": "gdscript-tags.scm",
     "gleam": "gleam-tags.scm",
     "go": "go-tags.scm",
     "javascript": "javascript-tags.scm",

@@ -21,7 +21,9 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 import networkx as nx
 from grep_ast import TreeContext
 
+from . import godot
 from .filescan import read_text
+from .grammars import GrammarNotInstalled, load_language
 from .importance import filter_important_files
 from .redact import redact
 from .scm import get_scm_fname
@@ -51,7 +53,8 @@ class FileReport:
         return self.reference_matches > 0
 
 
-CACHE_VERSION = 1
+# v2: GDScript tags + Godot link tags (older caches hold empty .gd entries).
+CACHE_VERSION = 2
 TAGS_CACHE_DIRNAME = f".repomap.tags.cache.v{CACHE_VERSION}"
 SQLITE_ERRORS = (sqlite3.OperationalError, sqlite3.DatabaseError)
 
@@ -136,6 +139,26 @@ def compute_pagerank(
 # Cache of (parser, query) per language, keyed by language name. Building a
 # tree_sitter.Query is relatively expensive, so reuse across files.
 _PARSER_QUERY_CACHE: Dict[str, tuple] = {}
+
+# Languages whose grammar is not installed locally (warned about once).
+_MISSING_GRAMMARS: Set[str] = set()
+
+
+def _grammar_installed(fname: str) -> bool:
+    """True if ``fname``'s grammar can be loaded without any download."""
+    from grep_ast import filename_to_lang
+
+    lang = filename_to_lang(fname)
+    if not lang or lang in _MISSING_GRAMMARS:
+        return False
+    try:
+        load_language(lang)
+    except GrammarNotInstalled:
+        _MISSING_GRAMMARS.add(lang)
+        return False
+    except Exception:
+        return False
+    return True
 
 
 def _get_parser_and_query(lang: str, language, scm_fname: str):
@@ -300,7 +323,6 @@ class RepoMap:
         """
         try:
             from grep_ast import filename_to_lang
-            from grep_ast.tsl import get_language
             from tree_sitter import QueryCursor
         except ImportError:
             self.output_handlers["error"](
@@ -308,33 +330,42 @@ class RepoMap:
             )
             return []
 
+        is_godot = godot.is_godot_file(fname)
         lang = filename_to_lang(fname)
-        if not lang:
-            return []
-
-        scm_fname = get_scm_fname(lang)
-        if not scm_fname:
-            return []
-
-        try:
-            language = get_language(lang)
-            parser, query = _get_parser_and_query(lang, language, scm_fname)
-        except Exception as err:
-            self.output_handlers["error"](f"Skipping file {fname}: {err}")
-            return []
-
-        if parser is None or query is None:
+        scm_fname = get_scm_fname(lang) if lang else None
+        if not scm_fname and not is_godot:
             return []
 
         code = self.read_text_func_internal(fname)
         if not code:
             return []
 
+        tags: List[Tag] = []
+        if is_godot:
+            for line, name, kind in godot.extract_tags(fname, code):
+                tags.append(Tag(rel_fname, fname, line, name, kind))
+
+        if not scm_fname or lang in _MISSING_GRAMMARS:
+            return tags
+
+        try:
+            language = load_language(lang)
+            parser, query = _get_parser_and_query(lang, language, scm_fname)
+        except GrammarNotInstalled as err:
+            _MISSING_GRAMMARS.add(lang)
+            self.output_handlers["warning"](str(err))
+            return tags
+        except Exception as err:
+            self.output_handlers["error"](f"Skipping file {fname}: {err}")
+            return tags
+
+        if parser is None or query is None:
+            return tags
+
         try:
             tree = parser.parse(bytes(code, "utf-8"))
             captures = QueryCursor(query).captures(tree.root_node)
 
-            tags: List[Tag] = []
             for capture_name, nodes in captures.items():
                 if "name.definition" in capture_name:
                     kind = "def"
@@ -356,7 +387,7 @@ class RepoMap:
             return tags
         except Exception as exc:
             self.output_handlers["error"](f"Error parsing {fname}: {exc}")
-            return []
+            return tags
 
     # -- ranking -----------------------------------------------------------
 
@@ -495,6 +526,11 @@ class RepoMap:
             return ""
 
         try:
+            # TreeContext builds its own parser via grep_ast, which on
+            # tree-sitter-language-pack 1.x would download a missing grammar.
+            # Only use it when the grammar is already installed locally.
+            if not _grammar_installed(abs_fname):
+                raise GrammarNotInstalled(abs_fname)
             if rel_fname not in self.tree_context_cache:
                 self.tree_context_cache[rel_fname] = TreeContext(
                     rel_fname, code, color=False
@@ -585,6 +621,9 @@ class RepoMap:
         ranked_tags, file_report = self.get_ranked_tags(
             chat_fnames, other_fnames, mentioned_fnames, mentioned_idents
         )
+        # Synthetic Godot ``res://`` path tags only carry graph edges; they
+        # are not useful as map lines.
+        ranked_tags = [rt for rt in ranked_tags if not godot.is_link_name(rt[1].name)]
         if not ranked_tags:
             return None, file_report
 

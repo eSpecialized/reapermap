@@ -26,6 +26,7 @@ IMPORTANT_FILENAMES = {
     "pom.xml", "build.gradle", "build.gradle.kts",
     "composer.json", "composer.lock",
     "Gemfile", "Gemfile.lock",
+    "project.godot",
 }
 
 IMPORTANT_DIR_PATTERNS = {

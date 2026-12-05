@@ -27,6 +27,7 @@ dev = ["pytest>=7.0", "ruff>=0.8.0"]
 [project.scripts]
 privrepomap = "privrepomap.cli:main"
 privrepomap-mcp = "privrepomap.server:main"
+privrepomap-fetch-grammars = "privrepomap.grammars:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

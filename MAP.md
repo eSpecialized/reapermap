@@ -6,6 +6,7 @@
 
 - `privrepomap` -> `src/privrepomap/cli.py:main`
 - `privrepomap-mcp` -> `src/privrepomap/server.py:main`
+- `privrepomap-fetch-grammars` -> `src/privrepomap/grammars.py:main` (the only networked command; installs tree-sitter grammars into the local cache)
 - Library exports -> `src/privrepomap/__init__.py`
 
 Both front ends call the same `RepoMap` engine. The CLI prints maps to stdout and diagnostics to stderr. The MCP server exposes stdio tools and keeps stdout reserved for the protocol.
@@ -35,7 +36,7 @@ file discovery
 - `RepoMap`: the central engine. It owns token budget settings, repository root, file/token helper callbacks, output handlers, in-memory map cache, tree-context cache, and persistent tag cache.
 - `Tag`: `namedtuple("Tag", "rel_fname fname line name kind")`. `kind` is `"def"` or `"ref"`.
 - `FileReport`: dataclass with `excluded`, `definition_matches`, `reference_matches`, and `total_files_considered` metadata, plus a `references_extracted` property (False signals an edgeless graph and flat ranks).
-- Persistent tag cache: `.repomap.tags.cache.v1/`, backed by `diskcache`, keyed by absolute file path and invalidated by mtime.
+- Persistent tag cache: `.repomap.tags.cache.v2/`, backed by `diskcache`, keyed by absolute file path and invalidated by mtime.
 - Parser/query cache: module-level `_PARSER_QUERY_CACHE` in `repomap.py`, keyed by language name.
 - File report metadata: returned by CLI/MCP flows to explain skipped files and tag counts without exposing file contents.
 
@@ -129,6 +130,14 @@ Important symbols:
 
 Query files are local project data. No query resolution path downloads content.
 
+### `src/privrepomap/grammars.py`
+
+Offline grammar loading. `load_language` uses `tree_sitter_language_pack.get_language_cache_only` and raises `GrammarNotInstalled` instead of downloading; `main` is the `privrepomap-fetch-grammars` command.
+
+### `src/privrepomap/godot.py`
+
+Godot link tags for files under a `project.godot`: per-file `res://` path defs, autoload-name defs (from `[autoload]`), `"res://..."` literal refs in scripts, and `ext_resource` path plus `[connection]` signal/method refs in `.tscn`/`.tres`. `is_link_name` marks the graph-only `res://` tags.
+
 ### `src/privrepomap/server.py`
 
 FastMCP stdio server.
@@ -178,7 +187,8 @@ repomap.py ─┬─ filescan.read_text
 
 - `tests/conftest.py`: creates a tiny multi-file fixture repository with Python definitions/references, `.gitignore`, ignored files, secret files, and an allowed source file containing fake secrets.
 - `tests/test_filescan.py`: validates secret basename detection, `.gitignore` behavior, secret-file skipping, and direct read refusal for secrets.
-- `tests/test_offline.py`: blocks socket creation/connections and verifies tokenizer and map generation do not touch the network.
+- `tests/test_offline.py`: blocks socket creation/connections and verifies tokenizer and map generation do not touch the network; also asserts the language pack's downloading loaders are never called and that a missing grammar is skipped with one warning.
+- `tests/test_godot.py`: a mini Godot project covering GDScript defs/refs, autoload and `res://` links, scene links, sidecar skipping, ranking, and exact-definition-first search.
 - `tests/test_redact.py`: covers AWS key, generic API key, JWT, PEM body, and plain-text redaction behavior.
 - `tests/test_repomap.py`: covers end-to-end map generation, token budgeting, output redaction, and identifier tag extraction.
 - `tests/test_tokenizer.py`: covers empty input, heuristic scaling, Pygments token counting, and strategy selection.

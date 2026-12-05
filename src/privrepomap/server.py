@@ -25,6 +25,7 @@ os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 from fastmcp import FastMCP, settings
 
 from .filescan import find_src_files, is_test_path, read_text
+from .godot import is_link_name
 from .redact import redact
 from .repomap import RepoMap
 from .tokenizer import count_tokens
@@ -286,6 +287,10 @@ def _run_search_identifiers(
     scored: List[tuple] = []
     if include_definitions:
         for score, tag in ranked_defs:
+            # Godot ``res://`` path tags are graph plumbing; only surface them
+            # when the caller is actually searching for a path.
+            if is_link_name(tag.name) and not query.startswith("res://"):
+                continue
             if query_lower in tag.name.lower():
                 scored.append((score, tag, "def"))
 
@@ -313,9 +318,18 @@ def _run_search_identifiers(
         raw_score, tag, kind = item
         is_test = is_test_path(tag.rel_fname)
         adjusted = raw_score * (TEST_PATH_RANK_PENALTY if is_test else 1.0)
-        exact = 0 if tag.name.lower() == query_lower else 1
+        if tag.name == query:
+            exact = 0  # case-sensitive exact (``Rpg`` beats ``RPG``)
+        elif tag.name.lower() == query_lower:
+            exact = 1
+        else:
+            exact = 2
         return (
             exact,
+            # An exact definition must not drown under its own references:
+            # a heavily used class (``Rpg``) has hundreds of refs living in
+            # higher-ranked files than the one file that defines it.
+            0 if (kind == "def" and exact < 2) else 1,
             -adjusted,
             0 if kind == "def" else 1,
             tag.name.lower().find(query_lower),
