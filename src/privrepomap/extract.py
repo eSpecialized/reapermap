@@ -22,7 +22,7 @@ from .grammars import GrammarNotInstalled, load_language
 from .scm import get_scm_fname
 
 # Bump when extraction output changes; stale index rows are then rebuilt.
-EXTRACTOR_VERSION = 8
+EXTRACTOR_VERSION = 9
 
 
 class Sym(NamedTuple):
@@ -267,7 +267,9 @@ def _c_refine(n, kind):
         if kind == "variable" and _c_is_local(dn):
             return None
     elif kind == "namespace" and n.type == "nested_namespace_specifier":
-        name = ".".join(_txt(c) for c in n.named_children)  # namespace A::B { ... }
+        # namespace A::B { ... }: B inside A, like the nested form.
+        parts = [_txt(c) for c in n.named_children]
+        name, scope = parts[-1], ".".join(parts[:-1])
     elif kind == "macro" and dn.type == "preproc_def" \
             and dn.child_by_field_name("value") is None:
         guard = dn.parent
@@ -453,8 +455,13 @@ def _tree_sitter(lang, code, lines, parser, query):
                 container = owner[0].rpartition(".")[2] if owner[1] in TYPE_KINDS else owner[0]
                 owner_kind = owner[1]
         if c_lang and dn.id in c_scope:  # out-of-line A::m
-            container = c_scope[dn.id]
-            owner_kind = "namespace" if container in namespaces else "class"
+            if k == "namespace":
+                # nested specifier inside an enclosing namespace: outer.A.B
+                container = f"{container}.{c_scope[dn.id]}" if container else c_scope[dn.id]
+                owner_kind = "namespace"
+            else:
+                container = c_scope[dn.id]
+                owner_kind = "namespace" if container in namespaces else "class"
         if k == "function" and owner_kind in TYPE_KINDS:
             k = "method"
         if c_lang and k in ("function", "method") and owner_kind in TYPE_KINDS \

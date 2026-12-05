@@ -230,16 +230,77 @@ def test_c_declarator_shapes(tmp_path):
                "typedef enum { RED } Color;\ntypedef void (*cb_t)(int);\nint (*fp)(int);\n"
                "const char *names[] = {0};\nint old(a, b) int a; char *b; { return a; }\n"
                "static void use(int (*h)(int)) { int (*local)(int) = h; }\n",
-        "ns.cpp": "namespace A::B { void deep() {} }\n"})
+        "ns.cpp": "namespace A { }\nnamespace A::B { void deep() {} }\n"})
     rows = {(n, k, c) for n, k, c in ix.conn.execute(
         "SELECT name, kind, container FROM symbols WHERE kind <> 'file'")}
     ix.close()
     assert {("a", "property", "Pair"), ("open", "property", "Pair"), ("RED", "case", "Color"),
             ("cb_t", "typealias", ""), ("fp", "variable", ""), ("names", "variable", ""),
-            ("A.B", "namespace", ""), ("deep", "function", "A.B")} <= rows
+            ("A", "namespace", ""), ("B", "namespace", "A"),
+            ("deep", "function", "A.B")} <= rows
     assert not {n for n, _k, _c in rows} & {"b", "h", "local"}
 
 
-def test_objc_and_c11_headers(tmp_path):
+def test_objc_header_sniff_and_c_keywords_not_cpp():
     assert detect_lang("x.h", "@interface Foo : NSObject\n@end\n") == "objc"
     assert not is_cpp_header('static_assert(sizeof(int) == 4, "x");\nextern int override;\n')
+
+
+# ---- review round 3 regressions ---------------------------------------------
+
+@pytest.mark.parametrize("include,ref", [
+    ('#include "./a/../b/x.h"', "include:b/x.h"),
+    ('#include "..\\\\sub\\\\x.h"', "include:sub/x.h"),
+    ("#import <Foo/Foo.h>", "include:Foo/Foo.h"),
+    ('#include "/abs/p/q/r/x.h"', "include:q/r/x.h"),
+])
+def test_include_path_normalization(include, ref):
+    assert (1, ref, "ref") in include_tags("m.c", include + "\n")
+
+
+def test_include_in_block_comment_ignored():
+    tags = include_tags("m.c", '/*\n#include "old.h"\n*/\n#include "new.h"\n')
+    assert (4, "include:new.h", "ref") in tags
+    assert not any(n == "include:old.h" for _l, n, _k in tags)
+
+
+def test_nested_namespace_is_found_by_qualified_name(tmp_path, capsys):
+    ix = _write(tmp_path, {"n.cpp": "namespace A::B { void deep() {} }\n"})
+    out = _run(capsys, query.cmd_find, ix, name="A.B", exact=True, kind=None)
+    ix.close()
+    assert "namespace" in out and "n.cpp:1" in out
+
+
+def _map_ranks(root: Path, files: dict) -> dict:
+    from privrepomap.repomap import RepoMap
+
+    for rel, text in files.items():
+        (root / rel).write_text(text)
+    rm = RepoMap(root=str(root))
+    ranked, _report = rm.get_ranked_tags([], [str(root / f) for f in files])
+    best: dict = {}
+    for score, tag in ranked:
+        best[tag.rel_fname] = max(score, best.get(tag.rel_fname, 0.0))
+    return best
+
+
+def test_map_graph_bridges_swift_to_c_but_not_gdscript(tmp_path):
+    files = {"c.h": "int pt_len(int);\n", "c.c": "int pt_len(int x) { return x; }\n",
+             "t.py": "def other():\n    pass\n"}
+    (tmp_path / "s").mkdir()
+    (tmp_path / "g").mkdir()
+    swift = _map_ranks(tmp_path / "s", dict(files, **{"s.swift": "func f() { _ = pt_len(1) }\n"}))
+    gd = _map_ranks(tmp_path / "g", dict(files, **{"g.gd": "extends Node\nfunc f():\n\tpt_len(1)\n"}))
+    # Swift's call lifts the C definition above an unrelated file; GDScript's does not.
+    assert swift["c.c"] > swift["t.py"]
+    assert gd["c.c"] <= gd["t.py"] + 1e-9
+
+
+def test_callees_across_bridge_skip_c_fields(tmp_path, capsys):
+    ix = _write(tmp_path, {
+        "buf.h": "typedef struct { int count; } Buf;\nint compute(int);\n",
+        "App.swift": "func go() -> Int {\n    return compute(1) + count()\n}\n"})
+    out = _run(capsys, query.cmd_callees, ix, name="go")
+    ix.close()
+    assert "compute  -> buf.h:2" in out
+    assert "count  ->" not in out

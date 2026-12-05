@@ -18,6 +18,7 @@ fast query path can use it. No network access.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from typing import List, Optional, Tuple
 
@@ -64,6 +65,7 @@ _CPP_MARKERS = re.compile(
 # Edit EXTRACTOR_VERSION (extract.py) when changing these heuristics: indexed
 # files keep the language they were parsed with until the index is rebuilt.
 _OBJC_MARKERS = re.compile(r"^[ \t]*@(?:interface|protocol|implementation|end|class)\b", re.M)
+_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _INCLUDE = re.compile(r'^[ \t]*#[ \t]*(?:include|import)[ \t]*[<"]([^>"\n]+)[>"]', re.M)
 
 
@@ -139,7 +141,8 @@ _INCLUDE_DEPTH = 3  # path components a file is reachable by
 
 
 def _path_tail(path: str) -> List[str]:
-    parts = [p for p in path.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+    norm = posixpath.normpath(path.replace("\\", "/"))  # a/../b/x.h -> b/x.h
+    parts = [p for p in norm.split("/") if p not in ("", ".", "..")]
     return parts[-_INCLUDE_DEPTH:]
 
 
@@ -154,6 +157,8 @@ def include_tags(rel_fname: str, code: str) -> List[Tuple[int, str, str]]:
     """
     parts = _path_tail(rel_fname)
     out = [(1, INCLUDE_PREFIX + "/".join(parts[i:]), "def") for i in range(len(parts))]
+    # Blank out /* ... */ comments (keeping newlines, so line numbers hold).
+    code = _BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), code)
     for m in _INCLUDE.finditer(code):
         target = "/".join(_path_tail(m.group(1).strip()))
         if target:

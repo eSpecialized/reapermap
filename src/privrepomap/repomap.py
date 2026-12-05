@@ -575,19 +575,23 @@ class RepoMap:
         for fname in included:
             graph.add_node(self.get_rel_fname(fname))
 
-        # A reference only links to definitions in its own language family.
-        # Map tags carry no ref kind, so the Swift -> C bridge (calls/types
-        # only, see langs.BRIDGE_REF_KINDS) is applied by the index, not here.
+        # A reference only links to definitions in its own language family,
+        # or across an interop bridge (Swift -> C) when its own family has no
+        # definition of the name. Map tags carry no ref/def kind, so unlike
+        # the index the bridge here is not limited to calls and types.
         fams = {self.get_rel_fname(f): langs.family(_cached_lang(f)) for f in included}
         for key, ref_fnames in references.items():
             def_fnames = defines.get(key, set())
             if not def_fnames:
                 continue
             name = key[1] if isinstance(key, tuple) else key
+            def_fams = {fams.get(d) for d in def_fnames}
             for ref_fname in ref_fnames:
                 rfam = fams.get(ref_fname)
+                own = rfam in def_fams
                 for def_fname in def_fnames:
-                    if ref_fname != def_fname and rfam == fams.get(def_fname):
+                    if ref_fname != def_fname and \
+                            langs.resolves(rfam, fams.get(def_fname), own):
                         graph.add_edge(ref_fname, def_fname, name=name)
 
         file_report = FileReport(

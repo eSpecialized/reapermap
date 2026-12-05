@@ -98,7 +98,8 @@ file to read first.
 2c. **`langs.py`** — language detection (`detect_lang`: extra C++ suffixes, `.h` sniffed as C
    or C++ from its content), language *families* (a ref only resolves to a def in its own family,
    or Swift → C via `INTEROP`; used by index ranks, `query.py` and the map graph), and C/C++
-   `#include` link tags (`include:<basename>`, graph-only like `res://`; see `is_link_name`).
+   `#include` link tags (a file defines `include:` + its last 1-3 path components; `#include
+   "dir/x.h"` references `include:dir/x.h`; graph-only like `res://`, see `is_link_name`).
    Stdlib-only at import time.
 3. **`repomap.py` tag extraction** — `get_tags_raw()` parses each file with the pure
    `tree_sitter` `Parser` + `Query` API (NOT the language-pack's native parser, whose

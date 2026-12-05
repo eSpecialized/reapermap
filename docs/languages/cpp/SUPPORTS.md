@@ -22,7 +22,7 @@ Status: ✅ supported · ⚠️ partial (see notes) · ❌ not supported
 |---|---|---|---|
 | Classes | ✅ | `sym:class` | container = enclosing namespace |
 | Structs and unions | ✅ | `sym:struct` | |
-| Namespaces | ✅ | `sym:namespace` | nested namespaces nest; `namespace A::B {}` is `A.B` |
+| Namespaces | ✅ | `sym:namespace` | nested namespaces nest; `namespace A::B {}` is `B` inside `A` |
 | Free functions and function templates | ✅ | `sym:function` | |
 | Methods (in-class bodies and out-of-line `A::m`) | ✅ | `sym:method` | container = class, also for `A::m` in a `.cpp` (`A::B::m` gets `B`); an out-of-line `ns::f` whose namespace is declared only in another file is reported as a method of `ns` |
 | Constructors (`A()`, `A::A()`) | ✅ | `sym:constructor` | |
