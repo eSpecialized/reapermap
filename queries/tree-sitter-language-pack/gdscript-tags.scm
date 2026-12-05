@@ -51,3 +51,24 @@
 (binary_operator ["is" "as"] . (identifier) @name.reference.type) @reference.type
 
 (arguments (identifier) @name.reference.call) @reference.call
+
+; Bare identifiers used as operands/values (`< ATTR_CAP`, `:= DEFAULT_PORT`,
+; `return hp`). Function locals can match here too, but they never define a
+; tag, so they only add edges when a same-named member exists elsewhere.
+(binary_operator (identifier) @name.reference.member) @reference.member
+
+(variable_statement value: (identifier) @name.reference.member) @reference.member
+
+(const_statement value: (identifier) @name.reference.member) @reference.member
+
+(assignment right: (identifier) @name.reference.member) @reference.member
+
+(augmented_assignment right: (identifier) @name.reference.member) @reference.member
+
+(return_statement (identifier) @name.reference.member) @reference.member
+
+(subscript_arguments (identifier) @name.reference.member) @reference.member
+
+(array (identifier) @name.reference.member) @reference.member
+
+(pair (identifier) @name.reference.member) @reference.member

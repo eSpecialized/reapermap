@@ -337,7 +337,16 @@ def _run_search_identifiers(
         )
 
     scored.sort(key=_sort_key)
-    scored = scored[:max_results]
+    # One hit per (file, line, name, kind): `Honour.f(x, Honour.Y)` is one
+    # place to look, and duplicates would eat the max_results budget.
+    seen: set = set()
+    unique: List[tuple] = []
+    for item in scored:
+        key = (item[1].rel_fname, item[1].line, item[1].name, item[2])
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    scored = unique[:max_results]
 
     results = []
     for score, tag, kind in scored:

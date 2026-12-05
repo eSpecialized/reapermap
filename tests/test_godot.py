@@ -102,6 +102,7 @@ def test_gdscript_references(godot_repo):
     assert {"Game", "now", "Rpg", "ATTR_CAP", "message", "emit", "CharacterBody3D"} <= refs
     rpg_refs = _names(_tags(godot_repo, "game/scripts/rpg.gd"), "ref")
     assert "Viking" in rpg_refs  # type annotation
+    assert "ATTR_CAP" in rpg_refs  # bare operand: `return ATTR_CAP`
 
 
 def test_autoload_and_res_links(godot_repo):
@@ -177,6 +178,10 @@ def test_search_puts_exact_definition_before_its_references(godot_repo):
     out = _run_search_identifiers(str(godot_repo), "Rpg", max_results=3)
     first = out["results"][0]
     assert (first["kind"], first["file"], first["name"]) == ("def", "game/scripts/rpg.gd", "Rpg")
+    # A line naming Rpg twice is one hit, not two.
+    many = _run_search_identifiers(str(godot_repo), "Rpg", max_results=100)["results"]
+    keys = [(r["file"], r["line"], r["name"], r["kind"]) for r in many]
+    assert len(keys) == len(set(keys))
     # Path tags stay hidden unless a path is searched for.
     assert all(not r["name"].startswith("res://") for r in out["results"])
     by_path = _run_search_identifiers(str(godot_repo), "res://scripts/rpg.gd", max_results=3)
