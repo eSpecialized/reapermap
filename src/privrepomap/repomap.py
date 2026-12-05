@@ -188,6 +188,19 @@ _LANG_CACHE: Dict[str, Tuple[float, Optional[str]]] = {}
 C_LANGS = {"c", "cpp"}
 
 
+_TAGS_STAMP: Optional[str] = None
+
+
+def _tags_stamp() -> str:
+    """Extractor version + .scm bytes: cached tags from older queries are stale."""
+    global _TAGS_STAMP
+    if _TAGS_STAMP is None:
+        from .index import _queries_fingerprint
+
+        _TAGS_STAMP = _queries_fingerprint()
+    return _TAGS_STAMP
+
+
 def _cached_lang(fname: str) -> Optional[str]:
     try:
         mtime = os.path.getmtime(fname)
@@ -355,7 +368,8 @@ class RepoMap:
         ts_tags: Optional[List[Tag]] = None
         try:
             cached_entry = self.TAGS_CACHE.get(fname)
-            if cached_entry and cached_entry.get("mtime") == file_mtime:
+            if cached_entry and cached_entry.get("mtime") == file_mtime \
+                    and cached_entry.get("stamp") == _tags_stamp():
                 ts_tags = cached_entry["data"]
         except SQLITE_ERRORS:
             self.tags_cache_error()
@@ -366,7 +380,8 @@ class RepoMap:
             ts_tags, complete = self._tree_sitter_tags(fname, rel_fname, code)
             if complete:
                 try:
-                    self.TAGS_CACHE[fname] = {"mtime": file_mtime, "data": ts_tags}
+                    self.TAGS_CACHE[fname] = {"mtime": file_mtime, "data": ts_tags,
+                                              "stamp": _tags_stamp()}
                 except SQLITE_ERRORS:
                     self.tags_cache_error()
 
@@ -418,6 +433,25 @@ class RepoMap:
         if not scm_fname or not code:
             return [], True
 
+        if lang in C_LANGS:
+            # C/C++ captures need refinement (locals, include guards,
+            # prototypes, A::m); share the index's extractor so the map and
+            # the index agree. It also adds the #include link tags.
+            from .extract import extract
+
+            syms, refs, complete = extract(fname, rel_fname, code, lang)
+            if not complete:
+                if lang not in _WARNED_MISSING_GRAMMARS:
+                    _WARNED_MISSING_GRAMMARS.add(lang)
+                    self.output_handlers["warning"](
+                        f"tree-sitter grammar '{lang}' is not installed locally; run "
+                        f"`privrepomap-fetch-grammars {lang}` once (needs network)")
+                return [], False
+            _WARNED_MISSING_GRAMMARS.discard(lang)
+            tags = [Tag(rel_fname, fname, s.line, s.name, "def") for s in syms]
+            tags += [Tag(rel_fname, fname, r.line, r.name, "ref") for r in refs]
+            return tags, True
+
         try:
             language = load_language(lang)
             parser, query = _get_parser_and_query(lang, language, scm_fname)
@@ -433,17 +467,6 @@ class RepoMap:
 
         if parser is None or query is None:
             return [], True
-
-        if lang in C_LANGS:
-            # C/C++ captures need refinement (locals, include guards,
-            # prototypes, A::m); share the index's extractor so the map and
-            # the index agree. It also adds the #include link tags.
-            from .extract import extract
-
-            syms, refs, complete = extract(fname, rel_fname, code, lang)
-            tags = [Tag(rel_fname, fname, s.line, s.name, "def") for s in syms]
-            tags += [Tag(rel_fname, fname, r.line, r.name, "ref") for r in refs]
-            return tags, complete
 
         tags: List[Tag] = []
         try:
@@ -552,21 +575,19 @@ class RepoMap:
         for fname in included:
             graph.add_node(self.get_rel_fname(fname))
 
-        # A reference only links to definitions in its own language family
-        # (or across an interop bridge such as Swift -> C).
+        # A reference only links to definitions in its own language family.
+        # Map tags carry no ref kind, so the Swift -> C bridge (calls/types
+        # only, see langs.BRIDGE_REF_KINDS) is applied by the index, not here.
         fams = {self.get_rel_fname(f): langs.family(_cached_lang(f)) for f in included}
         for key, ref_fnames in references.items():
             def_fnames = defines.get(key, set())
             if not def_fnames:
                 continue
             name = key[1] if isinstance(key, tuple) else key
-            def_fams = {fams.get(d) for d in def_fnames}
             for ref_fname in ref_fnames:
                 rfam = fams.get(ref_fname)
-                own = rfam in def_fams
                 for def_fname in def_fnames:
-                    if ref_fname != def_fname and \
-                            langs.resolves(rfam, fams.get(def_fname), own):
+                    if ref_fname != def_fname and rfam == fams.get(def_fname):
                         graph.add_edge(ref_fname, def_fname, name=name)
 
         file_report = FileReport(

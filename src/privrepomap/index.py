@@ -446,28 +446,38 @@ class Index:
 
     def _compute_ranks(self) -> None:
         """File PageRank over ref-file -> def-file edges (distinct names)."""
-        from .langs import family, resolves
+        from .langs import BRIDGE_DEF_KINDS, BRIDGE_REF_KINDS, family, resolves
+
+        def _in(kinds):
+            return "kind IN (%s)" % ",".join(f"'{k}'" for k in kinds)
 
         files = {fid: (family(lang), groot) for fid, lang, groot in
                  self.conn.execute("SELECT id, lang, godot_root FROM files")}
-        defs: Dict[str, List[int]] = defaultdict(list)
-        for fid, name in self.conn.execute("SELECT DISTINCT file_id, name FROM symbols"):
-            defs[name].append(fid)
-        def_fams = {name: {files[f][0] for f in fids} for name, fids in defs.items()}
+        defs: Dict[str, List[Tuple[int, int]]] = defaultdict(list)  # name -> [(file, bridgeable)]
+        for fid, name, bridgeable in self.conn.execute(
+                f"SELECT file_id, name, MAX({_in(BRIDGE_DEF_KINDS)}) FROM symbols "
+                "GROUP BY file_id, name"):
+            defs[name].append((fid, bridgeable))
+        def_fams = {name: {files[f][0] for f, _b in fids} for name, fids in defs.items()}
         edges: Dict[Tuple[int, int], float] = defaultdict(float)
-        for rfid, name in self.conn.execute("SELECT DISTINCT file_id, name FROM refs"):
+        for rfid, name, rbridge in self.conn.execute(
+                f"SELECT file_id, name, MAX({_in(BRIDGE_REF_KINDS)}) FROM refs "
+                "GROUP BY file_id, name"):
             targets = defs.get(name)
             if not targets:
                 continue
             rfam, rgroot = files[rfid]
             own = rfam in def_fams[name]
-            for sfid in targets:
+            for sfid, sbridge in targets:
                 if sfid == rfid:
                     continue
                 sfam, sgroot = files[sfid]
-                # Same language family (or an interop bridge such as Swift -> C);
-                # res:// paths only within their own Godot project.
+                # Same language family, or an interop bridge (Swift -> C) for
+                # calls/type uses of functions/types; res:// paths only within
+                # their own Godot project.
                 if not resolves(rfam, sfam, own):
+                    continue
+                if rfam != sfam and not (rbridge and sbridge):
                     continue
                 if name.startswith("res://") and rgroot != sgroot:
                     continue

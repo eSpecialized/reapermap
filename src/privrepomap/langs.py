@@ -38,6 +38,11 @@ _FAMILY = {
 }
 # ref family -> def families it may resolve to when it has no def of its own.
 INTEROP = {"swift": ("c",)}
+# The bridge only carries calls/type uses to functions, types and constants:
+# a Swift `items.count` (stdlib member) is not a C struct field `count`.
+BRIDGE_REF_KINDS = ("call", "type", "inherits", "arg")
+BRIDGE_DEF_KINDS = ("function", "prototype", "struct", "class", "enum", "typealias",
+                    "macro", "case", "variable")
 
 # Synthetic, graph-only tag names (never shown as code in the map).
 INCLUDE_PREFIX = "include:"
@@ -53,9 +58,12 @@ _CPP_MARKERS = re.compile(
     r"|class[ \t]+\w+[^;()]*(?:\{|:[^:]|$))"
     r"|\w::~?\w"
     r"|\benum[ \t]+(?:class|struct)\b"
-    r"|\b(?:virtual|constexpr|nullptr|noexcept|override|typename|static_assert|decltype)\b"
+    r"|\b(?:virtual|constexpr|nullptr|noexcept|decltype)\b"
     r"|\boperator[ \t]*(?:[-+*/%^&|~!=<>,\[(]|new\b|delete\b|bool\b)",
     re.M)
+# Edit EXTRACTOR_VERSION (extract.py) when changing these heuristics: indexed
+# files keep the language they were parsed with until the index is rebuilt.
+_OBJC_MARKERS = re.compile(r"^[ \t]*@(?:interface|protocol|implementation|end|class)\b", re.M)
 _INCLUDE = re.compile(r'^[ \t]*#[ \t]*(?:include|import)[ \t]*[<"]([^>"\n]+)[>"]', re.M)
 
 
@@ -91,6 +99,10 @@ def is_link_name(name: str) -> bool:
     return name.startswith(LINK_PREFIXES)
 
 
+def is_objc_header(code: str) -> bool:
+    return _OBJC_MARKERS.search(_COMMENTS.sub("", code[:_SNIFF_BYTES])) is not None
+
+
 def is_cpp_header(code: str) -> bool:
     """Heuristic: does this ``.h`` header use C++ syntax?"""
     text = _STRINGS.sub('""', _COMMENTS.sub("", code[:_SNIFF_BYTES]))
@@ -111,7 +123,10 @@ def detect_lang(path: str, code: Optional[str] = None) -> Optional[str]:
     if ext in EXT_LANGS:
         return EXT_LANGS[ext]
     if ext == ".h":
-        return "cpp" if is_cpp_header(code if code is not None else _read_head(path)) else "c"
+        head = code if code is not None else _read_head(path)
+        if is_objc_header(head):
+            return "objc"  # no tags query yet: indexed as a file with no symbols
+        return "cpp" if is_cpp_header(head) else "c"
     from grep_ast import filename_to_lang
 
     try:
@@ -120,16 +135,27 @@ def detect_lang(path: str, code: Optional[str] = None) -> Optional[str]:
         return None
 
 
+_INCLUDE_DEPTH = 3  # path components a file is reachable by
+
+
+def _path_tail(path: str) -> List[str]:
+    parts = [p for p in path.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+    return parts[-_INCLUDE_DEPTH:]
+
+
 def include_tags(rel_fname: str, code: str) -> List[Tuple[int, str, str]]:
     """``[(line, name, 'def'|'ref')]`` link tags for one C-family file.
 
-    Every C-family file defines ``include:<basename>``; each ``#include``
-    references ``include:<basename of the included path>``. Basenames, not
-    paths: include search paths are build configuration we do not read.
+    A file ``a/b/c/x.h`` defines ``include:x.h``, ``include:c/x.h`` and
+    ``include:b/c/x.h``; ``#include "c/x.h"`` references ``include:c/x.h``, so
+    a directory in the include picks the right header among same-named ones.
+    Include search paths are build configuration we do not read, so a bare
+    ``#include "x.h"`` still matches every ``x.h``.
     """
-    out = [(1, INCLUDE_PREFIX + os.path.basename(rel_fname), "def")]
+    parts = _path_tail(rel_fname)
+    out = [(1, INCLUDE_PREFIX + "/".join(parts[i:]), "def") for i in range(len(parts))]
     for m in _INCLUDE.finditer(code):
-        target = os.path.basename(m.group(1).strip())
+        target = "/".join(_path_tail(m.group(1).strip()))
         if target:
             line = code.count("\n", 0, m.start()) + 1
             out.append((line, INCLUDE_PREFIX + target, "ref"))

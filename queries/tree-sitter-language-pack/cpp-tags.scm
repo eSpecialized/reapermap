@@ -20,28 +20,30 @@
 (enum_specifier name: (type_identifier) @name.definition.enum body: (_))
 (enumerator name: (identifier) @name.definition.case)
 (namespace_definition name: (namespace_identifier) @name.definition.namespace)
-(type_definition declarator: (type_identifier) @name.definition.typealias)
-(type_definition declarator: (pointer_declarator declarator: (type_identifier) @name.definition.typealias))
+(namespace_definition name: (nested_namespace_specifier) @name.definition.namespace)
 (alias_declaration name: (type_identifier) @name.definition.typealias)
 
 (preproc_def name: (identifier) @name.definition.macro)
 (preproc_function_def name: (identifier) @name.definition.macro)
 
-; Variables (locals are dropped in extract.py).
+; Variables, fields and typedef names behind any declarator chain
+; (pointers, arrays, function pointers: int (*fp)(int), char *names[]).
+; extract.py keeps each only under the right declaring node and drops locals.
 (declaration declarator: (identifier) @name.definition.variable)
-(declaration declarator: (init_declarator declarator: (identifier) @name.definition.variable))
-(declaration declarator: (pointer_declarator declarator: (identifier) @name.definition.variable))
-(declaration declarator: (reference_declarator (identifier) @name.definition.variable))
-(declaration declarator: (array_declarator declarator: (identifier) @name.definition.variable))
-(declaration declarator: (init_declarator declarator: (pointer_declarator declarator: (identifier) @name.definition.variable)))
-(declaration declarator: (init_declarator declarator: (reference_declarator (identifier) @name.definition.variable)))
-(declaration declarator: (init_declarator declarator: (array_declarator declarator: (identifier) @name.definition.variable)))
-
-; Data members.
+(init_declarator declarator: (identifier) @name.definition.variable)
+(pointer_declarator declarator: (identifier) @name.definition.variable)
+(array_declarator declarator: (identifier) @name.definition.variable)
+(parenthesized_declarator (identifier) @name.definition.variable)
+(reference_declarator (identifier) @name.definition.variable)
 (field_declaration declarator: (field_identifier) @name.definition.property)
-(field_declaration declarator: (pointer_declarator declarator: (field_identifier) @name.definition.property))
-(field_declaration declarator: (reference_declarator (field_identifier) @name.definition.property))
-(field_declaration declarator: (array_declarator declarator: (field_identifier) @name.definition.property))
+(pointer_declarator declarator: (field_identifier) @name.definition.property)
+(array_declarator declarator: (field_identifier) @name.definition.property)
+(parenthesized_declarator (field_identifier) @name.definition.property)
+(reference_declarator (field_identifier) @name.definition.property)
+(type_definition declarator: (type_identifier) @name.definition.typealias)
+(pointer_declarator declarator: (type_identifier) @name.definition.typealias)
+(array_declarator declarator: (type_identifier) @name.definition.typealias)
+(parenthesized_declarator (type_identifier) @name.definition.typealias)
 
 ; ---- references -------------------------------------------------------------
 

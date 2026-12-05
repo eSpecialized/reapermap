@@ -14,6 +14,7 @@ grep_ast's renderer. No network access.
 from __future__ import annotations
 
 import os
+import threading
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from . import godot, langs
@@ -21,7 +22,7 @@ from .grammars import GrammarNotInstalled, load_language
 from .scm import get_scm_fname
 
 # Bump when extraction output changes; stale index rows are then rebuilt.
-EXTRACTOR_VERSION = 7
+EXTRACTOR_VERSION = 8
 
 
 class Sym(NamedTuple):
@@ -101,6 +102,7 @@ _REF_PRIORITY = {
 _REF_KIND_ALIASES = {"class": "type", "implementation": "inherits"}
 
 _PARSER_QUERY_CACHE: Dict[str, tuple] = {}
+_PARSE_LOCK = threading.Lock()
 _WARNED: set = set()
 
 
@@ -198,7 +200,16 @@ _C_DECLARATORS = {
 _C_LOCAL_SCOPES = {
     "compound_statement", "parameter_list", "for_statement", "for_range_loop",
     "condition_clause", "catch_clause", "lambda_expression", "template_parameter_list",
+    "function_definition",  # K&R parameter declarations: int f(a) int a; {...}
 }
+# The declaring node each refined kind must sit under (anything else is a
+# parameter, a cast, a K&R parameter, ...).
+_C_DECLARING = {
+    "variable": ("declaration",),
+    "property": ("field_declaration",),
+    "typealias": ("type_definition",),
+}
+_C_TAGGED = ("struct_specifier", "union_specifier", "enum_specifier", "class_specifier")
 
 
 def _c_scope_name(node) -> str:
@@ -250,9 +261,13 @@ def _c_refine(n, kind):
             k = "typealias"  # typedef int handler(void);
         else:
             return None  # friend declarations, parameters, ...
-    elif kind == "variable":
-        if dn.type != "declaration" or _c_is_local(dn):
+    elif kind in _C_DECLARING:
+        if dn.type not in _C_DECLARING[kind]:
             return None
+        if kind == "variable" and _c_is_local(dn):
+            return None
+    elif kind == "namespace" and n.type == "nested_namespace_specifier":
+        name = ".".join(_txt(c) for c in n.named_children)  # namespace A::B { ... }
     elif kind == "macro" and dn.type == "preproc_def" \
             and dn.child_by_field_name("value") is None:
         guard = dn.parent
@@ -319,8 +334,11 @@ def extract(fname: str, rel_fname: str, code: str, lang: Optional[str]
 def _tree_sitter(lang, code, lines, parser, query):
     from tree_sitter import QueryCursor
 
-    tree = parser.parse(code.encode("utf-8"))
-    captures = QueryCursor(query).captures(tree.root_node)
+    # One Parser per language is shared; the MCP server runs map work in
+    # worker threads, so parse under a lock.
+    with _PARSE_LOCK:
+        tree = parser.parse(code.encode("utf-8"))
+        captures = QueryCursor(query).captures(tree.root_node)
 
     # GDScript: the script itself is a class; top-level members belong to it.
     file_class = ""
@@ -388,10 +406,24 @@ def _tree_sitter(lang, code, lines, parser, query):
     pending.sort(key=lambda p: (p[0].start_byte, -p[0].end_byte))
     info: Dict[int, Tuple[str, str]] = {}  # def node id -> (qualified name, kind)
 
+    # C: typedef struct { int a; } Pair;  the typedef names the anonymous
+    # struct, so it is the container of its fields / enum values.
+    anon_typedefs = set()
+    if c_lang:
+        for dn, _name, k in pending:
+            if k == "typealias" and dn.type == "type_definition":
+                t = dn.child_by_field_name("type")
+                if t is not None and t.type in _C_TAGGED \
+                        and t.child_by_field_name("name") is None \
+                        and t.child_by_field_name("body") is not None:
+                    anon_typedefs.add(dn.id)
+
     def _owner(node):
         cur = node.parent
         while cur is not None:
             hit = info.get(cur.id)
+            if hit and c_lang and cur.id in anon_typedefs:
+                return (hit[0], "struct")
             # C/C++: typedef/variable wrappers (typedef struct P {...} P;) own nothing.
             if hit and (not c_lang or hit[1] in SCOPE_KINDS):
                 return hit

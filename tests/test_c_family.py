@@ -44,7 +44,8 @@ def test_detect_lang_suffixes_and_headers(tmp_path):
 def test_include_tags():
     tags = include_tags("src/a.c", '#include "lib/shapes.h"\n  #  include <stdio.h>\nint x;\n')
     assert (1, "include:a.c", "def") in tags
-    assert (1, "include:shapes.h", "ref") in tags
+    assert (1, "include:src/a.c", "def") in tags
+    assert (1, "include:lib/shapes.h", "ref") in tags
     assert (2, "include:stdio.h", "ref") in tags
 
 
@@ -180,3 +181,65 @@ def test_prototype_next_to_definition_is_not_ambiguous(tmp_path, capsys):
     out = _run(capsys, query.cmd_callees, ix, name="go")
     ix.close()
     assert "add  -> m.c:2" in out and "ambiguous" not in out
+
+
+# ---- review round 2 regressions ---------------------------------------------
+
+def test_swift_member_does_not_bridge_to_c_field(tmp_path, capsys):
+    ix = _write(tmp_path, {
+        "buf.h": "typedef struct { int count; } Buf;\nint compute(int);\n",
+        "App.swift": "func f(items: [Int]) -> Int { return items.count + compute(1) }\n"})
+    refs = _run(capsys, query.cmd_refs, ix, name="count", kind=None)
+    impact = _run(capsys, query.cmd_impact, ix, target="buf.h", max_defs=3)
+    callers = _run(capsys, query.cmd_callers, ix, name="compute")
+    ix.close()
+    assert "App.swift" not in refs
+    assert "via compute" in impact and "count" not in impact
+    assert "App.swift" in callers
+
+
+def test_include_with_directory_picks_the_right_header(tmp_path, capsys):
+    ix = _write(tmp_path, {
+        "sub1/util.h": "int util_a(void);\n",
+        "sub2/util.h": "int util_b(void);\n",
+        "b.c": '#include "sub2/util.h"\nint b(void) { return 0; }\n',
+        "c.c": '#include "util.h"\nint c(void) { return 0; }\n'})
+    one = _run(capsys, query.cmd_impact, ix, target="sub1/util.h", max_defs=3)
+    two = _run(capsys, query.cmd_impact, ix, target="sub2/util.h", max_defs=3)
+    ix.close()
+    assert "b.c" not in one and "c.c" in one   # bare "util.h" can mean either
+    assert "b.c" in two and "c.c" in two
+
+
+def test_impact_counts_defs_within_family(tmp_path, capsys):
+    ix = _write(tmp_path, {
+        "util.h": "int compute(int);\n",
+        "util.c": "int compute(int x) { return x; }\n",
+        "main.c": "int main(void) { return compute(1); }\n",
+        "p.py": "def compute():\n    pass\n",
+        "z.js": "function compute() {}\n",
+        "w.js": "function compute() {}\n"})
+    out = _run(capsys, query.cmd_impact, ix, target="util.h", max_defs=3)
+    ix.close()
+    assert "main.c" in out
+
+
+def test_c_declarator_shapes(tmp_path):
+    ix = _write(tmp_path, {
+        "t.c": "typedef struct { int a; int (*open)(void); } Pair;\n"
+               "typedef enum { RED } Color;\ntypedef void (*cb_t)(int);\nint (*fp)(int);\n"
+               "const char *names[] = {0};\nint old(a, b) int a; char *b; { return a; }\n"
+               "static void use(int (*h)(int)) { int (*local)(int) = h; }\n",
+        "ns.cpp": "namespace A::B { void deep() {} }\n"})
+    rows = {(n, k, c) for n, k, c in ix.conn.execute(
+        "SELECT name, kind, container FROM symbols WHERE kind <> 'file'")}
+    ix.close()
+    assert {("a", "property", "Pair"), ("open", "property", "Pair"), ("RED", "case", "Color"),
+            ("cb_t", "typealias", ""), ("fp", "variable", ""), ("names", "variable", ""),
+            ("A.B", "namespace", ""), ("deep", "function", "A.B")} <= rows
+    assert not {n for n, _k, _c in rows} & {"b", "h", "local"}
+
+
+def test_objc_and_c11_headers(tmp_path):
+    assert detect_lang("x.h", "@interface Foo : NSObject\n@end\n") == "objc"
+    assert not is_cpp_header('static_assert(sizeof(int) == 4, "x");\nextern int override;\n')

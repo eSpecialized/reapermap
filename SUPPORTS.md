@@ -32,5 +32,6 @@ Each needs its grammar installed once (the only networked step):
 
 ## Not supported
 
-Shell scripts (no tags query), Objective-C, Metal/GLSL shaders, `.gdshader`,
+Shell scripts (no tags query), Objective-C (`.m`/`.mm`, and `.h` headers with `@interface`, which
+are recorded but not parsed), Metal/GLSL shaders, `.gdshader`,
 Xcode project files, storyboards.

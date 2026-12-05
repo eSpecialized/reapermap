@@ -6,8 +6,8 @@ Grammar: `tree-sitter-cpp`. Query: `queries/tree-sitter-language-pack/cpp-tags.s
 Files: `.cpp .cc .cxx .c++ .hpp .hh .hxx .h++ .inl .ipp .tpp`, and `.h` headers that use C++
 syntax outside comments and strings: `namespace`, `template <`, `class X {` / `class X :`,
 `public:`/`private:`/`protected:`, `using X =`, `enum class`, `A::b`, `virtual`, `constexpr`,
-`nullptr`, `noexcept`, `override`, `typename`, `static_assert`, `decltype` or `operator==`-style
-overloads (`src/privrepomap/langs.py`, `is_cpp_header`). Any other `.h` is parsed as C.
+`nullptr`, `noexcept`, `decltype` or `operator==`-style overloads (`src/privrepomap/langs.py`, `is_cpp_header`). A `.h` with Objective-C `@interface`/`@protocol`/`@implementation` is recorded as `objc` and
+not parsed (no Objective-C query yet). Any other `.h` is parsed as C.
 
 Every row marked ✅ is verified by `tests/test_supports.py` against the fixture in
 `tests/fixtures/languages/cpp/`. The test parses this table and checks that the extractor emits the
@@ -22,9 +22,9 @@ Status: ✅ supported · ⚠️ partial (see notes) · ❌ not supported
 |---|---|---|---|
 | Classes | ✅ | `sym:class` | container = enclosing namespace |
 | Structs and unions | ✅ | `sym:struct` | |
-| Namespaces | ✅ | `sym:namespace` | nested namespaces nest |
+| Namespaces | ✅ | `sym:namespace` | nested namespaces nest; `namespace A::B {}` is `A.B` |
 | Free functions and function templates | ✅ | `sym:function` | |
-| Methods (in-class bodies and out-of-line `A::m`) | ✅ | `sym:method` | container = class, also for `A::m` in a `.cpp` |
+| Methods (in-class bodies and out-of-line `A::m`) | ✅ | `sym:method` | container = class, also for `A::m` in a `.cpp` (`A::B::m` gets `B`); an out-of-line `ns::f` whose namespace is declared only in another file is reported as a method of `ns` |
 | Constructors (`A()`, `A::A()`) | ✅ | `sym:constructor` | |
 | Destructors (`~A()`, `A::~A()`) | ✅ | `sym:destructor` | named `~A` |
 | Prototypes and in-class method declarations | ✅ | `sym:prototype` | listed after definitions in `find` / `context` |
