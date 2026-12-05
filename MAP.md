@@ -36,7 +36,7 @@ file discovery
 - `RepoMap`: the central engine. It owns token budget settings, repository root, file/token helper callbacks, output handlers, in-memory map cache, tree-context cache, and persistent tag cache.
 - `Tag`: `namedtuple("Tag", "rel_fname fname line name kind")`. `kind` is `"def"` or `"ref"`.
 - `FileReport`: dataclass with `excluded`, `definition_matches`, `reference_matches`, and `total_files_considered` metadata, plus a `references_extracted` property (False signals an edgeless graph and flat ranks).
-- Persistent tag cache: `.repomap.tags.cache.v2/`, backed by `diskcache`, keyed by absolute file path and invalidated by mtime.
+- Persistent tag cache: `.repomap.tags.cache.v3/`, backed by `diskcache`, keyed by absolute file path and invalidated by mtime.
 - Parser/query cache: module-level `_PARSER_QUERY_CACHE` in `repomap.py`, keyed by language name.
 - File report metadata: returned by CLI/MCP flows to explain skipped files and tag counts without exposing file contents.
 

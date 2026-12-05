@@ -88,7 +88,7 @@ file to read first.
    trees are incompatible with `tree_sitter.Query`) and emits `Tag(rel_fname, fname,
    line, name, kind)` where `kind` is `"def"` or `"ref"`. Parsers/queries are cached per
    language in `_PARSER_QUERY_CACHE`; per-file tags are cached on disk in
-   `.repomap.tags.cache.v2/` (diskcache, keyed by mtime). On any `sqlite3` error the
+   `.repomap.tags.cache.v3/` (diskcache, keyed by mtime). On any `sqlite3` error the
    cache is wiped and rebuilt via `tags_cache_error()`.
 4. **`repomap.py` ranking** — `get_ranked_tags()` builds a `networkx.MultiDiGraph`
    where an edge goes from a file that *references* an identifier to a file that

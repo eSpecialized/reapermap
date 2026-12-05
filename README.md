@@ -41,7 +41,7 @@ tree sitter language pack from
   grammars once with `privrepomap-fetch-grammars`, the only command that uses
   the network. A grammar that is not installed is skipped with a warning.
 - **Local, gitignored cache.** Tag cache lives in
-  `.repomap.tags.cache.v2/` and is gitignored.
+  `.repomap.tags.cache.v3/` and is gitignored.
 
 ## Install
 

@@ -29,6 +29,8 @@ import os
 import re
 from functools import lru_cache
 from pathlib import Path
+
+from .filescan import read_text
 from typing import Dict, List, Optional, Tuple
 
 PROJECT_FILE = "project.godot"
@@ -60,7 +62,8 @@ def is_link_name(name: str) -> bool:
     return name.startswith(RES_PREFIX)
 
 
-@lru_cache(maxsize=4096)
+# Not memoized: adding or removing a project.godot must be seen by a
+# long-running (MCP) process on its next scan.
 def _project_root_for_dir(dirpath: str) -> Optional[str]:
     current = Path(dirpath)
     for candidate in (current, *current.parents):
@@ -93,9 +96,9 @@ def _parse_autoloads(project_file: str, mtime: float) -> Dict[str, str]:
     """Map autoload res path -> autoload name from ``project.godot``."""
     del mtime  # cache key only
     result: Dict[str, str] = {}
-    try:
-        text = Path(project_file).read_text(encoding="utf-8", errors="ignore")
-    except OSError:
+    # Guarded reader: honours MAX_FILE_BYTES like every other repo read.
+    text = read_text(project_file)
+    if not text:
         return result
     in_section = False
     for raw in text.splitlines():

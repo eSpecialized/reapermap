@@ -186,3 +186,72 @@ def test_search_puts_exact_definition_before_its_references(godot_repo):
     assert all(not r["name"].startswith("res://") for r in out["results"])
     by_path = _run_search_identifiers(str(godot_repo), "res://scripts/rpg.gd", max_results=3)
     assert by_path["results"][0]["file"] == "game/scripts/rpg.gd"
+
+
+def test_same_res_path_in_two_projects_links_within_its_own_project(tmp_path):
+    for name in ("a", "b"):
+        proj = tmp_path / name
+        proj.mkdir()
+        (proj / "project.godot").write_text("[application]\n", encoding="utf-8")
+        (proj / "shared.gd").write_text("extends Node\nfunc s() -> void:\n\tpass\n",
+                                        encoding="utf-8")
+    (tmp_path / "a" / "main.tscn").write_text(
+        '[gd_scene format=3]\n\n'
+        '[ext_resource type="Script" path="res://shared.gd" id="1"]\n',
+        encoding="utf-8",
+    )
+    mapper = RepoMap(root=str(tmp_path), file_reader_func=read_text, output_handler_funcs=_QUIET)
+    seen = []
+    orig = __import__("privrepomap.repomap", fromlist=["compute_pagerank"]).compute_pagerank
+
+    def _capture(graph, **kw):
+        seen.extend((u, v) for u, v in graph.edges())
+        return orig(graph, **kw)
+
+    import privrepomap.repomap as rm
+    rm_compute = rm.compute_pagerank
+    rm.compute_pagerank = _capture
+    try:
+        mapper.get_ranked_tags([], find_src_files(str(tmp_path)))
+    finally:
+        rm.compute_pagerank = rm_compute
+    assert ("a/main.tscn", "a/shared.gd") in seen
+    assert ("a/main.tscn", "b/shared.gd") not in seen
+
+
+def test_project_godot_edits_apply_without_touching_script(godot_repo):
+    proj = godot_repo / "game"
+    script = "game/scripts/game.gd"
+    assert "Game" in _names(_tags(godot_repo, script), "def")  # warms the disk cache
+
+    cfg = proj / "project.godot"
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace("Game=", "GameRenamed="),
+                   encoding="utf-8")
+    defs = _names(_tags(godot_repo, script), "def")
+    assert "GameRenamed" in defs and "Game" not in defs
+    assert "now" in defs  # tree-sitter tags still served
+
+    cfg.unlink()  # no longer a Godot project: no link tags at all
+    assert not any(godot.is_link_name(n) for n in _names(_tags(godot_repo, script), "def"))
+
+
+def test_oversized_project_godot_is_not_read(godot_repo, monkeypatch):
+    from privrepomap import filescan
+
+    cfg = godot_repo / "game" / "project.godot"
+    monkeypatch.setattr(filescan, "MAX_FILE_BYTES", cfg.stat().st_size - 1)
+    assert filescan.read_text(str(cfg)) is None
+    assert godot.autoloads(str(godot_repo / "game")) == {}
+
+
+def test_plain_search_hides_res_refs_but_path_search_returns_them(godot_repo):
+    from privrepomap.server import _run_search_identifiers
+
+    # "fx" matches no identifier, only the preload("res://scripts/fx.gd") path.
+    plain = _run_search_identifiers(str(godot_repo), "fx.gd", max_results=50)["results"]
+    assert plain == []
+    by_path = _run_search_identifiers(str(godot_repo), "res://scripts/fx.gd",
+                                      max_results=50)["results"]
+    kinds = {(r["kind"], r["file"]) for r in by_path}
+    assert ("def", "game/scripts/fx.gd") in kinds
+    assert ("ref", "game/scripts/viking.gd") in kinds

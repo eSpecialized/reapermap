@@ -282,14 +282,15 @@ def _run_search_identifiers(
             file_rank[rel] = score
 
     query_lower = query.lower()
+    # Godot ``res://`` path tags are graph plumbing; only surface them
+    # (defs and refs alike) when the caller is actually searching for a path.
+    path_query = query.startswith("res://")
 
     # Matching defs come from the already-ranked list (best first).
     scored: List[tuple] = []
     if include_definitions:
         for score, tag in ranked_defs:
-            # Godot ``res://`` path tags are graph plumbing; only surface them
-            # when the caller is actually searching for a path.
-            if is_link_name(tag.name) and not query.startswith("res://"):
+            if is_link_name(tag.name) and not path_query:
                 continue
             if query_lower in tag.name.lower():
                 scored.append((score, tag, "def"))
@@ -304,7 +305,9 @@ def _run_search_identifiers(
             except ValueError:
                 rel = fp
             for tag in repo_mapper.get_tags(fp, rel):
-                if tag.kind == "ref" and query_lower in tag.name.lower():
+                if tag.kind != "ref" or (is_link_name(tag.name) and not path_query):
+                    continue
+                if query_lower in tag.name.lower():
                     fr = file_rank.get(tag.rel_fname, 0.0)
                     scored.append((fr, tag, "ref"))
 

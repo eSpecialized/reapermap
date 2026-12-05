@@ -36,12 +36,19 @@ def load_language(lang: str) -> Any:
     """Return the tree-sitter ``Language`` for ``lang`` without network access.
 
     Uses ``get_language_cache_only`` when the language pack provides it.
-    Older packs (and ``tree_sitter_languages``) bundle their grammars in the
-    wheel, so their plain ``get_language`` is already offline.
+    Pre-1.0 packs (and ``tree_sitter_languages``) bundle their grammars in
+    the wheel, so their plain ``get_language`` is already offline. A 1.x pack
+    without the cache-only API (< 1.29) downloads on first use, so it is
+    refused rather than called.
     """
     tslp = _pack()
     cache_only = getattr(tslp, "get_language_cache_only", None) if tslp else None
     if cache_only is None:
+        if tslp is not None and _pack_major_version() >= 1:
+            raise GrammarNotInstalled(
+                "tree-sitter-language-pack is too old to load grammars offline; "
+                "upgrade to >= 1.29.0"
+            )
         from grep_ast.tsl import get_language
 
         return get_language(lang)
@@ -52,6 +59,16 @@ def load_language(lang: str) -> Any:
             f"tree-sitter grammar '{lang}' is not installed locally; "
             f"run `privrepomap-fetch-grammars {lang}` once (needs network)"
         ) from err
+
+
+def _pack_major_version() -> int:
+    try:
+        from importlib.metadata import version
+
+        return int(version("tree-sitter-language-pack").split(".", 1)[0])
+    except Exception:
+        # Unknown version: assume the downloading 1.x behaviour (fail closed).
+        return 1
 
 
 def installed_languages() -> List[str]:
