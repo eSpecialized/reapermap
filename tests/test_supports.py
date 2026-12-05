@@ -19,7 +19,7 @@ from privrepomap.index import Index
 REPO = Path(__file__).resolve().parents[1]
 FIXTURES = REPO / "tests" / "fixtures" / "languages"
 DOCS = REPO / "docs" / "languages"
-LANGS = ["swift", "gdscript", "python", "javascript"]
+LANGS = ["swift", "gdscript", "python", "javascript", "c", "cpp"]
 SUPPORTED = "✅"
 _ROW = re.compile(
     r"^\|\s*(?P<feature>[^|]+?)\s*\|\s*(?P<status>[^|]*?)\s*\|\s*\x60(?P<kind>(?:sym|ref):\w+)\x60")

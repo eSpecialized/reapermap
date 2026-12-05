@@ -420,7 +420,7 @@ class Index:
                 if row:
                     self._delete_file(row[0])
                 continue
-            lang = lang_for(abs_p)
+            lang = lang_for(abs_p, code)
             syms, refs, complete = extract(abs_p, rel, code, lang)
             groot = godot.find_project_root(abs_p) if godot.is_godot_file(abs_p) else None
             groot_rel = self.rel(groot) if groot else None
@@ -446,20 +446,44 @@ class Index:
 
     def _compute_ranks(self) -> None:
         """File PageRank over ref-file -> def-file edges (distinct names)."""
-        rows = self.conn.execute(
-            """
-            WITH r AS (SELECT DISTINCT file_id, name FROM refs),
-                 s AS (SELECT DISTINCT file_id, name FROM symbols)
-            SELECT r.file_id, s.file_id, COUNT(*)
-            FROM r JOIN s ON s.name = r.name
-            JOIN files rf ON rf.id = r.file_id
-            JOIN files sf ON sf.id = s.file_id
-            WHERE r.file_id <> s.file_id
-              AND (r.name NOT LIKE 'res://%' OR rf.godot_root IS sf.godot_root)
-            GROUP BY r.file_id, s.file_id
-            """).fetchall()
-        nodes = [fid for (fid,) in self.conn.execute("SELECT id FROM files")]
-        ranks = pagerank(nodes, {(u, v): float(w) for u, v, w in rows})
+        from .langs import BRIDGE_DEF_KINDS, BRIDGE_REF_KINDS, family, resolves
+
+        def _in(kinds):
+            return "kind IN (%s)" % ",".join(f"'{k}'" for k in kinds)
+
+        files = {fid: (family(lang), groot) for fid, lang, groot in
+                 self.conn.execute("SELECT id, lang, godot_root FROM files")}
+        defs: Dict[str, List[Tuple[int, int]]] = defaultdict(list)  # name -> [(file, bridgeable)]
+        for fid, name, bridgeable in self.conn.execute(
+                f"SELECT file_id, name, MAX({_in(BRIDGE_DEF_KINDS)}) FROM symbols "
+                "GROUP BY file_id, name"):
+            defs[name].append((fid, bridgeable))
+        def_fams = {name: {files[f][0] for f, _b in fids} for name, fids in defs.items()}
+        edges: Dict[Tuple[int, int], float] = defaultdict(float)
+        for rfid, name, rbridge in self.conn.execute(
+                f"SELECT file_id, name, MAX({_in(BRIDGE_REF_KINDS)}) FROM refs "
+                "GROUP BY file_id, name"):
+            targets = defs.get(name)
+            if not targets:
+                continue
+            rfam, rgroot = files[rfid]
+            own = rfam in def_fams[name]
+            for sfid, sbridge in targets:
+                if sfid == rfid:
+                    continue
+                sfam, sgroot = files[sfid]
+                # Same language family, or an interop bridge (Swift -> C) for
+                # calls/type uses of functions/types; res:// paths only within
+                # their own Godot project.
+                if not resolves(rfam, sfam, own):
+                    continue
+                if rfam != sfam and not (rbridge and sbridge):
+                    continue
+                if name.startswith("res://") and rgroot != sgroot:
+                    continue
+                edges[(rfid, sfid)] += 1.0
+        nodes = list(files)
+        ranks = pagerank(nodes, edges)
         n = max(len(nodes), 1)
         # Normalized so 1.0 == an average file.
         self.conn.executemany("UPDATE files SET rank=? WHERE id=?",
@@ -483,17 +507,17 @@ class Index:
         }
 
     def symbols(self, where: str, params: Sequence = (), limit: int = 1000) -> List[dict]:
-        sql = ("SELECT f.path, s.name, s.kind, s.line, s.end_line, s.container, s.signature, f.rank "
-               "FROM symbols s JOIN files f ON f.id = s.file_id WHERE " + where + " LIMIT ?")
+        sql = ("SELECT f.path, s.name, s.kind, s.line, s.end_line, s.container, s.signature, f.rank, "
+               "f.lang FROM symbols s JOIN files f ON f.id = s.file_id WHERE " + where + " LIMIT ?")
         return [dict(zip(("file", "name", "kind", "line", "end_line", "container",
-                          "signature", "rank"), r))
+                          "signature", "rank", "lang"), r))
                 for r in self.conn.execute(sql, (*params, limit))]
 
     def refs(self, where: str, params: Sequence = (), limit: int = 5000) -> List[dict]:
-        sql = ("SELECT f.path, r.name, r.kind, r.line, r.scope, r.text, f.rank "
+        sql = ("SELECT f.path, r.name, r.kind, r.line, r.scope, r.text, f.rank, f.lang "
                "FROM refs r JOIN files f ON f.id = r.file_id WHERE " + where +
                " ORDER BY f.rank DESC, f.path, r.line LIMIT ?")
-        return [dict(zip(("file", "name", "kind", "line", "scope", "text", "rank"), r))
+        return [dict(zip(("file", "name", "kind", "line", "scope", "text", "rank", "lang"), r))
                 for r in self.conn.execute(sql, (*params, limit))]
 
     def all_tags(self) -> Dict[str, List[Tuple[int, str, str]]]:

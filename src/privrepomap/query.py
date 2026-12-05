@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from .index import Index, find_root
+from .langs import (BRIDGE_DEF_KINDS, BRIDGE_REF_KINDS, family, is_link_name,
+                    resolvable_families, resolves)
 from .redact import redact, redact_keep_lines
 
 COMMANDS = (
@@ -37,12 +39,15 @@ COMMANDS = (
 
 KIND_PRIORITY = {
     "class": 0, "struct": 0, "protocol": 0, "interface": 0, "enum": 0, "actor": 0,
-    "autoload": 0, "typealias": 1, "extension": 1, "signal": 1,
-    "function": 2, "method": 2, "constructor": 2,
-    "constant": 3, "case": 3, "property": 4, "resource": 5,
+    "autoload": 0, "typealias": 1, "extension": 1, "signal": 1, "namespace": 1,
+    "function": 2, "method": 2, "constructor": 2, "destructor": 2,
+    "constant": 3, "case": 3, "macro": 3, "variable": 3, "prototype": 3,
+    "property": 4, "resource": 5, "file": 5,
 }
 CALL_KINDS = ("call", "emit", "connect")
-CALLABLE_KINDS = ("function", "method", "constructor", "signal")
+CALLABLE_KINDS = ("function", "method", "constructor", "destructor", "signal")
+# Graph-only symbols: hidden from find/outline/context unless asked for by path.
+LINK_KINDS = ("resource", "file")
 TYPE_KINDS = ("class", "struct", "protocol", "interface", "enum", "actor", "extension")
 
 
@@ -62,7 +67,7 @@ def _is_test(path: str) -> bool:
 
 def _split_qualified(name: str):
     """'Viking._ready' -> ('Viking', '_ready'); '_ready' -> (None, '_ready')."""
-    if "." in name and not name.startswith("res://"):
+    if "." in name and not is_link_name(name):
         container, _, base = name.rpartition(".")
         return container, base
     return None, name
@@ -141,8 +146,8 @@ def cmd_find(ix: Index, args) -> int:
     if container:  # Type.member
         where += " AND s.container = ?"
         params.append(container)
-    if not pat.startswith("res://"):
-        where += " AND s.kind <> 'resource'"
+    if not is_link_name(pat):
+        where += " AND s.kind NOT IN ('resource', 'file')"
     if args.kind:
         kinds = args.kind.split(",")
         where += " AND s.kind IN (%s)" % ",".join("?" * len(kinds))
@@ -172,9 +177,48 @@ def _ref_rows(ix: Index, name: str, kinds: Optional[Sequence[str]] = None,
     if kinds:
         where += " AND r.kind IN (%s)" % ",".join("?" * len(kinds))
         params.extend(kinds)
+    # A use in another language is a different identifier (a GDScript `fx` is
+    # not a C typedef `fx`), unless an interop bridge links them (Swift -> C).
+    # Filtered in SQL so the row cap keeps in-family uses.
+    fams = _def_families(ix, base)
+    if fams:
+        # Own-family uses, plus bridged uses (Swift -> C) of calls/types only,
+        # and only toward a bridgeable definition (not a struct field).
+        bridged = resolvable_families(_def_families(ix, base, BRIDGE_DEF_KINDS)) - fams
+        own_clause, own_params = _lang_clause(ix, fams)
+        clause, params2 = own_clause, list(own_params)
+        if bridged:
+            br_clause, br_params = _lang_clause(ix, bridged)
+            clause = (f"({own_clause} OR ({br_clause} AND r.kind IN (%s)))"
+                      % ",".join("?" * len(BRIDGE_REF_KINDS)))
+            params2 += [*br_params, *BRIDGE_REF_KINDS]
+        where += " AND " + clause
+        params.extend(params2)
     rows = ix.refs(where, params, limit=limit)
     rows.sort(key=lambda r: (_is_test(r["file"]), -r["rank"], r["file"], r["line"]))
     return rows
+
+
+def _lang_clause(ix: Index, fams: set, col: str = "f.lang"):
+    """SQL condition (and params) for files whose language is in ``fams``."""
+    langs_ok = [lang for (lang,) in ix.conn.execute("SELECT DISTINCT lang FROM files")
+                if lang is not None and family(lang) in fams]
+    parts = []
+    if langs_ok:
+        parts.append(f"{col} IN (%s)" % ",".join("?" * len(langs_ok)))
+    if family(None) in fams:
+        parts.append(f"{col} IS NULL")
+    return ("(" + " OR ".join(parts) + ")" if parts else "0"), langs_ok
+
+
+def _def_families(ix: Index, name: str, kinds: Optional[Sequence[str]] = None) -> set:
+    sql = ("SELECT DISTINCT f.lang FROM symbols s JOIN files f ON f.id = s.file_id "
+           "WHERE s.name = ?")
+    params: List = [name]
+    if kinds:
+        sql += " AND s.kind IN (%s)" % ",".join("?" * len(kinds))
+        params.extend(kinds)
+    return {family(lang) for (lang,) in ix.conn.execute(sql, params)}
 
 
 def _fmt_ref(r: dict) -> str:
@@ -201,7 +245,7 @@ def cmd_callers(ix: Index, args) -> int:
     _note_qualifier(args.name)
     kinds = CALL_KINDS + ("ref",)
     # A function passed as an argument (tween_callback(_finish)) is a call site.
-    if _defs_named(ix, _split_qualified(args.name)[1], CALLABLE_KINDS):
+    if _defs_named(ix, _split_qualified(args.name)[1], CALLABLE_KINDS + ("prototype",)):
         kinds += ("arg",)
     rows = _ref_rows(ix, args.name, kinds)
     _emit(args, rows, _fmt_ref)
@@ -222,14 +266,32 @@ def _callees_of(ix: Index, d: dict) -> List[dict]:
         "GROUP BY r.name, r.kind ORDER BY MIN(r.line)",
         (d["file"], d["line"], d["end_line"], _qual(d))).fetchall()
     out = []
+    dfam = family(d.get("lang"))
     for name, kind, line, count in calls:
-        targets = ix.symbols("s.name = ? AND s.kind IN ('function','method','constructor','signal',"
-                             "'class','struct','actor','enum')", [name], limit=50)
-        targets.sort(key=lambda s: (s["file"] != d["file"], s["container"] != d["container"],
+        # Which families define this name at all (uncapped), then fetch only
+        # targets this caller's language can mean.
+        all_fams = _def_families(ix, name)
+        own = dfam in all_fams
+        tfams = {f for f in all_fams if resolves(dfam, f, own)}
+        if not tfams:
+            out.append({"name": name, "kind": kind, "line": line, "count": count,
+                        "targets": [], "ambiguous": False})
+            continue
+        clause, lang_params = _lang_clause(ix, tfams)
+        kinds = ("function", "method", "constructor", "destructor", "signal", "class",
+                 "struct", "actor", "enum", "macro", "prototype")
+        if not own:  # across a bridge: only bridgeable definitions
+            kinds = tuple(k for k in kinds if k in BRIDGE_DEF_KINDS)
+        targets = ix.symbols("s.name = ? AND s.kind IN (%s) AND " % ",".join("?" * len(kinds))
+                             + clause, [name, *kinds, *lang_params], limit=50)
+        targets.sort(key=lambda s: (s["kind"] == "prototype", s["file"] != d["file"],
+                                    s["container"] != d["container"],
                                     _is_test(s["file"]), -s["rank"]))
+        # A header prototype next to its definition is not a second candidate.
+        real = [t for t in targets if t["kind"] != "prototype"]
         out.append({"name": name, "kind": kind, "line": line, "count": count,
                     "targets": [f"{t['file']}:{t['line']}" for t in targets[:3]],
-                    "ambiguous": len(targets) > 1})
+                    "ambiguous": len(real or targets) > 1})
     return out
 
 
@@ -307,7 +369,8 @@ def cmd_outline(ix: Index, args) -> int:
             _json_out([])
         _err(f"not an indexed file: {args.file}")
         return 1
-    rows = ix.symbols("f.path = ? AND s.kind <> 'resource' ORDER BY s.line", [rel], limit=5000)
+    rows = ix.symbols("f.path = ? AND s.kind NOT IN ('resource', 'file') ORDER BY s.line",
+                      [rel], limit=5000)
     if not args.json:
         _out(f"{rel}")
     _emit(args, rows, lambda r: f"{r['line']:>5}  {'  ' if r['container'] else ''}"
@@ -319,7 +382,7 @@ def cmd_context(ix: Index, args) -> int:
     from .filescan import read_text
 
     defs = _defs_named(ix, args.name)
-    defs = [d for d in defs if d["kind"] != "resource"]
+    defs = [d for d in defs if d["kind"] not in LINK_KINDS]
     if not defs:
         _no_match(args, f"(no definition named {args.name}; try: privrepomap find {args.name})")
         return 1
@@ -372,30 +435,56 @@ def cmd_context(ix: Index, args) -> int:
 def cmd_impact(ix: Index, args) -> int:
     rel = _resolve_file(ix, args.target)
     if rel is not None:
-        names = [n for (n,) in ix.conn.execute(
-            "SELECT DISTINCT s.name FROM symbols s JOIN files f ON f.id=s.file_id WHERE f.path=?",
-            (rel,))]
+        name_kinds: Dict[str, set] = {}
+        for n, k in ix.conn.execute(
+                "SELECT DISTINCT s.name, s.kind FROM symbols s JOIN files f ON f.id=s.file_id "
+                "WHERE f.path=?", (rel,)):
+            name_kinds.setdefault(n, set()).add(k)
+        names = list(name_kinds)
         exclude = rel
-        (groot,) = ix.conn.execute("SELECT godot_root FROM files WHERE path=?", (rel,)).fetchone()
+        (groot, tlang) = ix.conn.execute(
+            "SELECT godot_root, lang FROM files WHERE path=?", (rel,)).fetchone()
+        target_fam = family(tlang)
         same_project = {p for (p,) in ix.conn.execute(
             "SELECT path FROM files WHERE godot_root IS ?", (groot,))}
     else:
         names = [_split_qualified(args.target)[1]]
+        name_kinds = {}
         exclude = None
         same_project = None
+        target_fam = None
     # Names defined in many files ("_ready", "update") say nothing about this
     # file specifically; keep the distinctive ones (and res:// paths).
+    # Counted within the target's language family, and never for path links
+    # (res://, include:), which name one file however common the basename.
     specific = []
+    fam_clause, fam_params = (_lang_clause(ix, {target_fam}) if target_fam is not None
+                              else ("1", []))
     for n in names:
+        if is_link_name(n):
+            specific.append(n)
+            continue
         (cnt,) = ix.conn.execute(
-            "SELECT COUNT(DISTINCT file_id) FROM symbols WHERE name=?", (n,)).fetchone()
-        if cnt <= args.max_defs or n.startswith("res://"):
+            "SELECT COUNT(DISTINCT s.file_id) FROM symbols s JOIN files f ON f.id = s.file_id "
+            "WHERE s.name=? AND " + fam_clause, (n, *fam_params)).fetchone()
+        if cnt <= args.max_defs:
             specific.append(n)
     hits: Dict[str, dict] = {}
     for n in specific:
+        name_fams = _def_families(ix, n) if target_fam is not None else set()
         for r in _ref_rows(ix, n):
             if r["file"] == exclude:
                 continue
+            # Only uses that can mean *this* file's definition (same language
+            # family, or an interop bridge with no same-family definition).
+            if target_fam is not None:
+                rfam = family(r["lang"])
+                if not resolves(rfam, target_fam, rfam in name_fams):
+                    continue
+                if rfam != target_fam and not (
+                        r["kind"] in BRIDGE_REF_KINDS
+                        and name_kinds.get(n, set()) & set(BRIDGE_DEF_KINDS)):
+                    continue  # bridged use of a non-bridgeable name (a field)
             # res:// paths are per Godot project: same path in another project is another file.
             if n.startswith("res://") and same_project is not None and r["file"] not in same_project:
                 continue

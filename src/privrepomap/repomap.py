@@ -22,7 +22,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 import networkx as nx
 from grep_ast import TreeContext
 
-from . import godot
+from . import godot, langs
 from .filescan import read_text
 from .grammars import GrammarNotInstalled, load_language
 from .importance import filter_important_files
@@ -57,7 +57,7 @@ class FileReport:
 # v3: only complete tree-sitter tags are cached; Godot link tags are derived
 # fresh on each scan. (v2 entries could hold results from a scan that ran
 # before a grammar was installed, or stale autoload names.)
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 TAGS_CACHE_DIRNAME = f".repomap.tags.cache.v{CACHE_VERSION}"
 SQLITE_ERRORS = (sqlite3.OperationalError, sqlite3.DatabaseError)
 
@@ -166,17 +166,52 @@ def _cache_only_tree_context(rel_fname: str, code: str) -> TreeContext:
     from grep_ast import filename_to_lang
     from tree_sitter import Parser
 
-    lang = filename_to_lang(rel_fname)
+    lang = langs.detect_lang(rel_fname, code)
     if not lang:
         raise ValueError(f"Unknown language for {rel_fname}")
     parser = Parser(load_language(lang))
+    # TreeContext only needs *a* known suffix (our parser is substituted);
+    # suffixes grep_ast lacks (.hh, .inl, ...) get a stand-in name.
+    ctx_name = rel_fname if filename_to_lang(rel_fname) else f"{rel_fname}.{lang}"
     with _TREE_CONTEXT_LOCK:
         original = ga.get_parser
         ga.get_parser = lambda _lang: parser
         try:
-            return TreeContext(rel_fname, code, color=False)
+            return TreeContext(ctx_name, code, color=False)
         finally:
             ga.get_parser = original
+
+
+# path -> (mtime, lang): a .h header is sniffed from its content, so cache
+# the answer instead of re-reading every header on every map build.
+_LANG_CACHE: Dict[str, Tuple[float, Optional[str]]] = {}
+C_LANGS = {"c", "cpp"}
+
+
+_TAGS_STAMP: Optional[str] = None
+
+
+def _tags_stamp() -> str:
+    """Extractor version + .scm bytes: cached tags from older queries are stale."""
+    global _TAGS_STAMP
+    if _TAGS_STAMP is None:
+        from .index import _queries_fingerprint
+
+        _TAGS_STAMP = _queries_fingerprint()
+    return _TAGS_STAMP
+
+
+def _cached_lang(fname: str) -> Optional[str]:
+    try:
+        mtime = os.path.getmtime(fname)
+    except OSError:
+        return langs.detect_lang(fname)
+    hit = _LANG_CACHE.get(fname)
+    if hit is not None and hit[0] == mtime:
+        return hit[1]
+    lang = langs.detect_lang(fname)
+    _LANG_CACHE[fname] = (mtime, lang)
+    return lang
 
 
 def _get_parser_and_query(lang: str, language, scm_fname: str):
@@ -333,7 +368,8 @@ class RepoMap:
         ts_tags: Optional[List[Tag]] = None
         try:
             cached_entry = self.TAGS_CACHE.get(fname)
-            if cached_entry and cached_entry.get("mtime") == file_mtime:
+            if cached_entry and cached_entry.get("mtime") == file_mtime \
+                    and cached_entry.get("stamp") == _tags_stamp():
                 ts_tags = cached_entry["data"]
         except SQLITE_ERRORS:
             self.tags_cache_error()
@@ -344,7 +380,8 @@ class RepoMap:
             ts_tags, complete = self._tree_sitter_tags(fname, rel_fname, code)
             if complete:
                 try:
-                    self.TAGS_CACHE[fname] = {"mtime": file_mtime, "data": ts_tags}
+                    self.TAGS_CACHE[fname] = {"mtime": file_mtime, "data": ts_tags,
+                                              "stamp": _tags_stamp()}
                 except SQLITE_ERRORS:
                     self.tags_cache_error()
 
@@ -384,7 +421,6 @@ class RepoMap:
         compatible with ``tree_sitter.Query``.
         """
         try:
-            from grep_ast import filename_to_lang
             from tree_sitter import QueryCursor
         except ImportError:
             self.output_handlers["error"](
@@ -392,10 +428,29 @@ class RepoMap:
             )
             return [], False
 
-        lang = filename_to_lang(fname)
+        lang = langs.detect_lang(fname, code)
         scm_fname = get_scm_fname(lang) if lang else None
         if not scm_fname or not code:
             return [], True
+
+        if lang in C_LANGS:
+            # C/C++ captures need refinement (locals, include guards,
+            # prototypes, A::m); share the index's extractor so the map and
+            # the index agree. It also adds the #include link tags.
+            from .extract import extract
+
+            syms, refs, complete = extract(fname, rel_fname, code, lang)
+            if not complete:
+                if lang not in _WARNED_MISSING_GRAMMARS:
+                    _WARNED_MISSING_GRAMMARS.add(lang)
+                    self.output_handlers["warning"](
+                        f"tree-sitter grammar '{lang}' is not installed locally; run "
+                        f"`privrepomap-fetch-grammars {lang}` once (needs network)")
+                return [], False
+            _WARNED_MISSING_GRAMMARS.discard(lang)
+            tags = [Tag(rel_fname, fname, s.line, s.name, "def") for s in syms]
+            tags += [Tag(rel_fname, fname, r.line, r.name, "ref") for r in refs]
+            return tags, True
 
         try:
             language = load_language(lang)
@@ -520,12 +575,23 @@ class RepoMap:
         for fname in included:
             graph.add_node(self.get_rel_fname(fname))
 
+        # A reference only links to definitions in its own language family,
+        # or across an interop bridge (Swift -> C) when its own family has no
+        # definition of the name. Map tags carry no ref/def kind, so unlike
+        # the index the bridge here is not limited to calls and types.
+        fams = {self.get_rel_fname(f): langs.family(_cached_lang(f)) for f in included}
         for key, ref_fnames in references.items():
             def_fnames = defines.get(key, set())
+            if not def_fnames:
+                continue
             name = key[1] if isinstance(key, tuple) else key
+            def_fams = {fams.get(d) for d in def_fnames}
             for ref_fname in ref_fnames:
+                rfam = fams.get(ref_fname)
+                own = rfam in def_fams
                 for def_fname in def_fnames:
-                    if ref_fname != def_fname:
+                    if ref_fname != def_fname and \
+                            langs.resolves(rfam, fams.get(def_fname), own):
                         graph.add_edge(ref_fname, def_fname, name=name)
 
         file_report = FileReport(
@@ -686,7 +752,7 @@ class RepoMap:
         )
         # Synthetic Godot ``res://`` path tags only carry graph edges; they
         # are not useful as map lines.
-        ranked_tags = [rt for rt in ranked_tags if not godot.is_link_name(rt[1].name)]
+        ranked_tags = [rt for rt in ranked_tags if not langs.is_link_name(rt[1].name)]
         if not ranked_tags:
             return None, file_report
 
