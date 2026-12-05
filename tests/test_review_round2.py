@@ -137,7 +137,7 @@ def test_skipped_file_becomes_indexable(tmp_path, monkeypatch):
 # 6 [P2] compiled queries are invalidated when the .scm changes
 def test_edited_query_recompiled_in_process(tmp_path, monkeypatch):
     qdir = tmp_path / "queries"
-    shutil.copytree(REPO / "queries", qdir)
+    shutil.copytree(REPO / "src/privrepomap/queries", qdir)
     monkeypatch.setenv("PRIVREPOMAP_QUERIES", str(qdir))
     monkeypatch.setattr(extract, "_PARSER_QUERY_CACHE", {})
     root = _mk(tmp_path / "repo", {"c.py": "SOME_CONST = 1\n"})

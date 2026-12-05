@@ -19,7 +19,7 @@ below, but its **design** is derived from and inspired by them.
 
 ## Bundled data
 
-The `queries/` directory contains tree-sitter tags query files (`*.scm`).
+The `src/privrepomap/queries/` directory contains tree-sitter tags query files (`*.scm`).
 These are redistributed from the tree-sitter language grammars and the
 `tree-sitter-language-pack` / `tree-sitter-languages` collections, which are
 made available under permissive (MIT-style) licenses by their respective

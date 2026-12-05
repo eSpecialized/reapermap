@@ -3,8 +3,12 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -27,13 +31,125 @@ jobs:
       - name: Install package
         run: python -m pip install -e ".[test,lint]"
 
-      # Map-time grammar loading is cache-only (no network). Install the
-      # grammars the tests use once, explicitly, before the offline suite.
       - name: Fetch tree-sitter grammars
         run: privrepomap-fetch-grammars python swift javascript gdscript c cpp
 
       - name: Run lint
-        run: ruff check src tests
+        run: ruff check src tests scripts
 
       - name: Run tests
+        if: matrix.python-version != '3.13'
         run: pytest -q
+
+      - name: Run tests and collect release evidence
+        if: matrix.python-version == '3.13'
+        run: |
+          python -m pip install coverage xlsxwriter
+          coverage run --branch --source=privrepomap -m pytest -q --junitxml="$RUNNER_TEMP/tests.xml"
+          coverage json -o "$RUNNER_TEMP/coverage.json"
+          python scripts/report-ci.py --junit "$RUNNER_TEMP/tests.xml" \
+            --coverage "$RUNNER_TEMP/coverage.json" --commit "$GITHUB_SHA" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --workbook "$RUNNER_TEMP/reapermap-coverage.xlsx"
+
+      - name: Upload coverage workbook
+        if: matrix.python-version == '3.13'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reapermap-coverage
+          path: ${{ runner.temp }}/reapermap-coverage.xlsx
+          if-no-files-found: error
+
+  build:
+    name: Build wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build and check release version
+        run: |
+          python -m pip install build
+          python -m build --wheel
+          python - <<'PY'
+          import json
+          import os
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          plugin = json.loads(Path("plugins/reapermap/plugin.json").read_text())
+          assert plugin["version"] == version
+          compatibility = json.loads(Path("plugins/reapermap/.codex-plugin/plugin.json").read_text())
+          assert compatibility["version"] == version
+          if os.environ["GITHUB_REF_TYPE"] == "tag":
+              assert os.environ["GITHUB_REF_NAME"] == f"v{version}"
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reapermap-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
+  wheel:
+    name: Verify installed wheel on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    env:
+      TREE_SITTER_LANGUAGE_PACK_CACHE_DIR: ${{ runner.temp }}/grammars
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: reapermap-wheel
+          path: ${{ runner.temp }}/wheel
+      - name: Install wheel and provision grammars outside checkout
+        run: |
+          cd "$RUNNER_TEMP"
+          python -m venv installed
+          installed/bin/python -m pip install wheel/*.whl
+          installed/bin/privrepomap-fetch-grammars python swift javascript gdscript c cpp
+
+      - name: Exercise CLI and MCP with network access disabled
+        if: runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP"
+          sudo --preserve-env=TREE_SITTER_LANGUAGE_PACK_CACHE_DIR \
+            unshare --net --setgid="$(id -g)" --setuid="$(id -u)" -- \
+            "$RUNNER_TEMP/installed/bin/python" -I "$GITHUB_WORKSPACE/scripts/smoke-wheel.py"
+
+      - name: Exercise CLI and MCP with outbound networking disabled on macOS
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny network-outbound)' \
+            installed/bin/python -I "$GITHUB_WORKSPACE/scripts/smoke-wheel.py"
+
+  release:
+    name: Publish tested release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [test, wheel]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: reapermap-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish wheel and coverage workbook
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Reapermap $GITHUB_REF_NAME" \
+            --notes-file docs/release-install.md release-assets/*.whl release-assets/*.xlsx

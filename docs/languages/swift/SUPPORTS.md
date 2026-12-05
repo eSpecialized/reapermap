@@ -1,6 +1,6 @@
 # Swift: what privrepomap supports
 
-Grammar: `tree-sitter-swift` (via tree-sitter-language-pack, installed with `privrepomap-fetch-grammars swift`). Query: `queries/tree-sitter-language-pack/swift-tags.scm`.
+Grammar: `tree-sitter-swift` (via tree-sitter-language-pack, installed with `privrepomap-fetch-grammars swift`). Query: `src/privrepomap/queries/tree-sitter-language-pack/swift-tags.scm`.
 
 Every row marked ✅ is verified by `tests/test_supports.py` against the fixture in
 `tests/fixtures/languages/swift/`. The test parses this table and checks that the extractor emits the

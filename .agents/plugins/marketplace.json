@@ -1,0 +1,17 @@
+{
+  "name": "reapermap-local",
+  "plugins": [
+    {
+      "name": "reapermap",
+      "source": {
+        "source": "local",
+        "path": "./plugins/reapermap"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

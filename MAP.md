@@ -125,7 +125,7 @@ Important symbols:
 
 - `get_scm_fname`: returns a bundled tags query path for a language.
 - `SCM_FILES`: language-to-query filename map.
-- `_queries_root`: resolves the `queries/` root, including the `PRIVREPOMAP_QUERIES` override.
+- `_queries_root`: resolves the `src/privrepomap/queries/` root, including the `PRIVREPOMAP_QUERIES` override.
 - `_COLLECTIONS`: search order for `tree-sitter-language-pack` and `tree-sitter-languages` query collections.
 
 Query files are local project data. No query resolution path downloads content.

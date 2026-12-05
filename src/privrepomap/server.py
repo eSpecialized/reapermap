@@ -11,6 +11,7 @@ No network calls are made.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
 import os
@@ -24,7 +25,8 @@ os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 
 from fastmcp import FastMCP, settings
 
-from .filescan import find_src_files, is_test_path, read_text
+from .codex import read_bound_checkout
+from .filescan import find_checkout, find_src_files, is_test_path, read_text
 from .langs import LINK_PREFIXES, is_link_name
 from .redact import redact
 from .repomap import RepoMap
@@ -42,10 +44,29 @@ logging.getLogger("fastmcp").setLevel(logging.ERROR)
 settings.stateless_http = True
 
 mcp = FastMCP("PrivRepoMapServer")
+_checkout_file: Optional[Path] = None
 
 
 def _token_counter(text: str) -> int:
     return count_tokens(text, strategy="heuristic")
+
+
+def _request_root(project_root: str, *file_lists: Optional[List[str]]) -> Path:
+    root = Path(project_root).resolve()
+    if _checkout_file is not None:
+        boundary = read_bound_checkout(_checkout_file)
+        if boundary is None:
+            raise ValueError("Run the plugin's bin/reapermap bind from the active Git checkout.")
+        if root != boundary or find_checkout(str(root)) != boundary:
+            raise ValueError(f"Use the bound Git checkout as project_root: {boundary}. "
+                             "To switch, run the plugin's bin/reapermap bind from your checkout.")
+        for files in file_lists:
+            for filename in files or ():
+                if not (root / filename).resolve().is_relative_to(root):
+                    raise ValueError("Requested files must be inside the active Git checkout.")
+    if not root.is_dir():
+        raise ValueError(f"Project root directory not found: {project_root}")
+    return root
 
 
 @mcp.tool()
@@ -70,8 +91,8 @@ async def repo_map(
     ``chat_files`` get the highest ranking boost, ``mentioned_files`` a
     mid-level boost, and ``other_files`` a lower one. When ``other_files`` is
     omitted the project root is scanned (respecting ``.gitignore`` and
-    skipping secrets). The caller is trusted to provide an allowed local root;
-    this tool does not implement sandboxing or authorization.
+    skipping secrets). In the Codex plugin the root must be the active Git
+    checkout. In standalone mode the caller chooses the local root.
 
     :param project_root: Absolute path to the project root.
     :param chat_files: Files in active context (highest boost).
@@ -88,8 +109,10 @@ async def repo_map(
     :param source_only: Skip test files/directories (when scanning).
     :returns: ``{"map": str, "report": {...}}`` or ``{"error": str}``.
     """
-    if not os.path.isdir(project_root):
-        return {"error": f"Project root directory not found: {project_root}"}
+    try:
+        root_path = _request_root(project_root, chat_files, other_files, mentioned_files)
+    except (ValueError, OSError, RuntimeError) as exc:
+        return {"error": str(exc)}
 
     try:
         token_limit_int = int(token_limit) if token_limit else 8192
@@ -101,8 +124,6 @@ async def repo_map(
     chat_files_list = chat_files or []
     mentioned_fnames_set = set(mentioned_files) if mentioned_files else None
     mentioned_idents_set = set(mentioned_idents) if mentioned_idents else None
-
-    root_path = Path(project_root).resolve()
 
     if other_files:
         effective_other = [str(root_path / f) for f in other_files]
@@ -131,6 +152,7 @@ async def repo_map(
             verbose=verbose,
             exclude_unranked=exclude_unranked,
             max_context_window=max_context_window,
+            checkout_only=_checkout_file is not None,
         )
     except Exception as exc:
         log.exception("Failed to initialize RepoMap")
@@ -156,10 +178,13 @@ async def repo_map(
         "references_extracted": file_report.references_extracted,
         "total_files_considered": file_report.total_files_considered,
     }
-    return {
+    result = {
         "map": map_content or "No repository map could be generated.",
         "report": report_dict,
     }
+    if repo_mapper.missing_grammars:
+        result["warnings"] = list(repo_mapper.missing_grammars.values())
+    return result
 
 
 @mcp.tool()
@@ -186,7 +211,7 @@ async def search_identifiers(
     primary architectural definitions surface first. Exact-name matches and
     non-test files are preferred, so canonical definitions outrank test classes.
 
-    :param project_root: Absolute path to the project root.
+    :param project_root: Absolute path to the project root (the active checkout in Codex).
     :param query: Identifier name to search for.
     :param max_results: Maximum number of matches to return.
     :param context_lines: Lines of context around each match.
@@ -236,9 +261,10 @@ def _run_search_identifiers(
     source_only: bool = False,
 ) -> Dict[str, Any]:
     """Synchronous implementation for search_identifiers."""
-    if not os.path.isdir(project_root):
-        return {"error": f"Project root directory not found: {project_root}"}
-    root_path = Path(project_root).resolve()
+    try:
+        root_path = _request_root(project_root, chat_files, other_files, mentioned_files)
+    except (ValueError, OSError, RuntimeError) as exc:
+        return {"error": str(exc)}
 
     repo_mapper = RepoMap(
         root=str(root_path),
@@ -251,6 +277,7 @@ def _run_search_identifiers(
         # rely on the result ordering (exact-match + test penalty) instead of
         # dropping low-rank files outright.
         exclude_unranked=False,
+        checkout_only=_checkout_file is not None,
     )
 
     # Determine effective file scope (same logic as repo_map).
@@ -375,11 +402,20 @@ def _run_search_identifiers(
         "reference_matches": file_report.reference_matches,
         "references_extracted": file_report.references_extracted,
     }
-    return {"results": results, "report": report}
+    result = {"results": results, "report": report}
+    if repo_mapper.missing_grammars:
+        result["warnings"] = list(repo_mapper.missing_grammars.values())
+    return result
 
 
 def main() -> None:
     """Run the MCP server over stdio."""
+    global _checkout_file
+    parser = argparse.ArgumentParser(prog="privrepomap-mcp")
+    parser.add_argument("--checkout-file", type=Path,
+                        help="restrict requests to the Git checkout bound by the plugin user")
+    args = parser.parse_args()
+    _checkout_file = args.checkout_file
     mcp.run()
 
 

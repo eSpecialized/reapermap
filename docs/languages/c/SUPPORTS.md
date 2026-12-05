@@ -1,6 +1,6 @@
 # C: what privrepomap supports
 
-Grammar: `tree-sitter-c`. Query: `queries/tree-sitter-language-pack/c-tags.scm`, refined in
+Grammar: `tree-sitter-c`. Query: `src/privrepomap/queries/tree-sitter-language-pack/c-tags.scm`, refined in
 `src/privrepomap/extract.py` (`_c_refine`). Files: `.c`, and `.h` headers that do not use C++
 syntax (see [the C++ page](../cpp/SUPPORTS.md) for how a header is classified).
 

@@ -1,6 +1,6 @@
 # GDScript / Godot 4: what privrepomap supports
 
-Grammar: `tree-sitter-gdscript` (via tree-sitter-language-pack, `privrepomap-fetch-grammars gdscript`). Query: `queries/tree-sitter-language-pack/gdscript-tags.scm`. Godot project links (autoloads, `res://` paths, scenes) come from `src/privrepomap/godot.py` for every file under a `project.godot`, including projects nested inside a larger repo.
+Grammar: `tree-sitter-gdscript` (via tree-sitter-language-pack, `privrepomap-fetch-grammars gdscript`). Query: `src/privrepomap/queries/tree-sitter-language-pack/gdscript-tags.scm`. Godot project links (autoloads, `res://` paths, scenes) come from `src/privrepomap/godot.py` for every file under a `project.godot`, including projects nested inside a larger repo.
 
 Every row marked ✅ is verified by `tests/test_supports.py` against the fixture in
 `tests/fixtures/languages/gdscript/`. The test parses this table and checks that the extractor emits the

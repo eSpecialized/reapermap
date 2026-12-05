@@ -73,7 +73,7 @@ Concrete consequences to preserve:
 - **Secrets are handled at three layers** (defense in depth): `filescan.py` refuses to
   read secret files (`.env`, `*.pem`, `id_rsa*`, `credentials*`, …) even when requested
   directly; output is run through regex redaction in `redact.py` before leaving the
-  process; and the tags cache stays local and gitignored.
+  process; and the index stays local and gitignored.
 
 ## Architecture / data flow
 
@@ -85,7 +85,7 @@ file to read first.
    (`MAX_FILE_BYTES`), and binary sniffing. `read_text()` is the single choke point for
    reading file content and re-enforces the secret/size guards.
 2. **`scm.py`** — maps a language name to its bundled tree-sitter tags query (`.scm`)
-   file under `queries/`. Queries live in two collections (`tree-sitter-language-pack`,
+   file under `src/privrepomap/queries/`. Queries live in two collections (`tree-sitter-language-pack`,
    then `tree-sitter-languages`); the env var `PRIVREPOMAP_QUERIES` overrides the
    location. To support a new language you add its entry to `SCM_FILES` **and** ship the
    `.scm` file. Then install its grammar locally with `privrepomap-fetch-grammars <lang>`.
@@ -105,9 +105,9 @@ file to read first.
    `tree_sitter` `Parser` + `Query` API (NOT the language-pack's native parser, whose
    trees are incompatible with `tree_sitter.Query`) and emits `Tag(rel_fname, fname,
    line, name, kind)` where `kind` is `"def"` or `"ref"`. Parsers/queries are cached per
-   language in `_PARSER_QUERY_CACHE`; per-file tags are cached on disk in
-   `.repomap.tags.cache.v3/` (diskcache, keyed by mtime). On any `sqlite3` error the
-   cache is wiped and rebuilt via `tags_cache_error()`.
+   language in `_PARSER_QUERY_CACHE`; per-file tags are cached in memory only (keyed by mtime).
+   Never reintroduce an in-repo diskcache: it unpickles values, so a cloned repo could ship code.
+   Persistent state lives in the SQLite index.
 4. **`repomap.py` ranking** — `get_ranked_tags()` builds a `networkx.MultiDiGraph`
    where an edge goes from a file that *references* an identifier to a file that
    *defines* it, then ranks files with `compute_pagerank()` — a **pure-Python**

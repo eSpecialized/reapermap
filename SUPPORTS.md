@@ -1,7 +1,7 @@
 # Language support
 
 privrepomap indexes definitions and references with tree-sitter tags queries
-(`queries/`) plus Godot project awareness (`src/privrepomap/godot.py`).
+(`src/privrepomap/queries/`) plus Godot project awareness (`src/privrepomap/godot.py`).
 
 ## Fully supported (verified by `tests/test_supports.py`)
 

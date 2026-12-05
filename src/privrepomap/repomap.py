@@ -11,8 +11,6 @@ No network access and no telemetry are involved at any point.
 from __future__ import annotations
 
 import os
-import shutil
-import sqlite3
 import threading
 from collections import defaultdict, namedtuple
 from dataclasses import dataclass
@@ -24,7 +22,7 @@ from grep_ast import TreeContext
 
 from . import godot, langs
 from .filescan import read_text
-from .grammars import GrammarNotInstalled, load_language
+from .grammars import GrammarNotInstalled, load_language, missing_grammar_message
 from .importance import filter_important_files
 from .redact import redact
 from .scm import get_scm_fname
@@ -32,7 +30,6 @@ from .tokenizer import count_tokens
 
 # Tag for a parsed definition or reference.
 Tag = namedtuple("Tag", "rel_fname fname line name kind")
-
 
 @dataclass
 class FileReport:
@@ -53,13 +50,6 @@ class FileReport:
         """
         return self.reference_matches > 0
 
-
-# v3: only complete tree-sitter tags are cached; Godot link tags are derived
-# fresh on each scan. (v2 entries could hold results from a scan that ran
-# before a grammar was installed, or stale autoload names.)
-CACHE_VERSION = 4
-TAGS_CACHE_DIRNAME = f".repomap.tags.cache.v{CACHE_VERSION}"
-SQLITE_ERRORS = (sqlite3.OperationalError, sqlite3.DatabaseError)
 
 # Ranking boosts.
 BOOST_CHAT = 20.0
@@ -142,11 +132,6 @@ def compute_pagerank(
 # Cache of (parser, query) per language, keyed by language name. Building a
 # tree_sitter.Query is relatively expensive, so reuse across files.
 _PARSER_QUERY_CACHE: Dict[str, tuple] = {}
-
-# Languages already warned about as not installed. Warning dedup only: the
-# grammar is still re-checked on every scan, so installing it while an MCP
-# server is running takes effect without a restart.
-_WARNED_MISSING_GRAMMARS: Set[str] = set()
 
 # Serializes the temporary swap of grep_ast's parser factory (MCP tools run
 # RepoMap work in worker threads).
@@ -256,12 +241,26 @@ class RepoMap:
         refresh: str = "auto",
         exclude_unranked: bool = False,
         tags_provider: Optional[Callable[[str, str], List[Tag]]] = None,
+        checkout_only: bool = False,
     ):
         self.map_tokens = map_tokens
         self.max_map_tokens = map_tokens
         self.root = Path(root or os.getcwd()).resolve()
         self.token_count_func_internal = token_counter_func
-        self.read_text_func_internal = file_reader_func
+        self.checkout_boundary = self.root if checkout_only else None
+        if checkout_only:
+            def checkout_reader(filename: str) -> Optional[str]:
+                try:
+                    path = Path(filename).resolve()
+                except (OSError, RuntimeError):
+                    return None
+                if path.is_relative_to(self.root) and path.is_file():
+                    return file_reader_func(str(path))
+                return None
+
+            self.read_text_func_internal = checkout_reader
+        else:
+            self.read_text_func_internal = file_reader_func
         self.repo_content_prefix = repo_content_prefix
         self.verbose = verbose
         self.max_context_window = max_context_window
@@ -275,40 +274,13 @@ class RepoMap:
 
         self.tree_context_cache: Dict[str, TreeContext] = {}
         self.map_cache: Dict[tuple, Tuple[Optional[str], FileReport]] = {}
+        self.missing_grammars: Dict[str, str] = {}
 
         # When set (the index-backed "privrepomap map"), tags come from the
-        # persistent index and the legacy diskcache is not created.
+        # persistent index. Never open repository supplied diskcache data:
+        # diskcache deserializes values with pickle.
         self.tags_provider = tags_provider
-        if tags_provider is None:
-            self.load_tags_cache()
-        else:
-            self.TAGS_CACHE = {}
-
-    # -- caching -----------------------------------------------------------
-
-    def load_tags_cache(self) -> None:
-        """Open the persistent tag cache, falling back to memory on failure."""
-        cache_dir = self.root / TAGS_CACHE_DIRNAME
-        try:
-            import diskcache
-
-            self.TAGS_CACHE = diskcache.Cache(str(cache_dir))
-        except Exception as exc:  # pragma: no cover - fallback path
-            self.output_handlers["warning"](f"Failed to load tags cache: {exc}")
-            self.TAGS_CACHE = {}
-
-    def tags_cache_error(self) -> None:
-        """Recreate a corrupt tag cache or fall back to an in-memory cache."""
-        try:
-            cache_dir = self.root / TAGS_CACHE_DIRNAME
-            if cache_dir.exists():
-                shutil.rmtree(cache_dir)
-            self.load_tags_cache()
-        except Exception:  # pragma: no cover
-            self.output_handlers["warning"](
-                "Failed to recreate tags cache, using in-memory cache"
-            )
-            self.TAGS_CACHE = {}
+        self.TAGS_CACHE = {}
 
     # -- token counting ----------------------------------------------------
 
@@ -352,7 +324,7 @@ class RepoMap:
     # -- tag extraction ----------------------------------------------------
 
     def get_tags(self, fname: str, rel_fname: str) -> List[Tag]:
-        """Return tags for a file, using the persistent cache when fresh.
+        """Return tags for a file, using only this map's in-memory cache.
 
         Only tree-sitter tags are cached, and only when extraction completed
         (a missing grammar is retried next time). Godot link tags depend on
@@ -366,24 +338,18 @@ class RepoMap:
             return []
 
         ts_tags: Optional[List[Tag]] = None
-        try:
-            cached_entry = self.TAGS_CACHE.get(fname)
-            if cached_entry and cached_entry.get("mtime") == file_mtime \
-                    and cached_entry.get("stamp") == _tags_stamp():
-                ts_tags = cached_entry["data"]
-        except SQLITE_ERRORS:
-            self.tags_cache_error()
+        cached_entry = self.TAGS_CACHE.get(fname)
+        if cached_entry and cached_entry.get("mtime") == file_mtime \
+                and cached_entry.get("stamp") == _tags_stamp():
+            ts_tags = cached_entry["data"]
 
         code: Optional[str] = None
         if ts_tags is None:
             code = self.read_text_func_internal(fname)
             ts_tags, complete = self._tree_sitter_tags(fname, rel_fname, code)
             if complete:
-                try:
-                    self.TAGS_CACHE[fname] = {"mtime": file_mtime, "data": ts_tags,
-                                              "stamp": _tags_stamp()}
-                except SQLITE_ERRORS:
-                    self.tags_cache_error()
+                self.TAGS_CACHE[fname] = {"mtime": file_mtime, "data": ts_tags,
+                                          "stamp": _tags_stamp()}
 
         if not godot.is_godot_file(fname):
             return ts_tags
@@ -397,14 +363,16 @@ class RepoMap:
         ts_tags, _complete = self._tree_sitter_tags(fname, rel_fname, code)
         return self._godot_tags(fname, rel_fname, code) + ts_tags
 
-    @staticmethod
-    def _godot_tags(fname: str, rel_fname: str, code: Optional[str]) -> List[Tag]:
+    def _godot_tags(self, fname: str, rel_fname: str, code: Optional[str]) -> List[Tag]:
         if not code or not godot.is_godot_file(fname):
             return []
         return [
             Tag(rel_fname, fname, line, name, kind)
-            for line, name, kind in godot.extract_tags(fname, code)
+            for line, name, kind in godot.extract_tags(fname, code, self.checkout_boundary)
         ]
+
+    def _warn_missing_grammar(self, lang: str, message: str) -> None:
+        self.missing_grammars[lang] = message
 
     def _tree_sitter_tags(
         self, fname: str, rel_fname: str, code: Optional[str]
@@ -441,13 +409,8 @@ class RepoMap:
 
             syms, refs, complete = extract(fname, rel_fname, code, lang)
             if not complete:
-                if lang not in _WARNED_MISSING_GRAMMARS:
-                    _WARNED_MISSING_GRAMMARS.add(lang)
-                    self.output_handlers["warning"](
-                        f"tree-sitter grammar '{lang}' is not installed locally; run "
-                        f"`privrepomap-fetch-grammars {lang}` once (needs network)")
+                self._warn_missing_grammar(lang, missing_grammar_message(lang))
                 return [], False
-            _WARNED_MISSING_GRAMMARS.discard(lang)
             tags = [Tag(rel_fname, fname, s.line, s.name, "def") for s in syms]
             tags += [Tag(rel_fname, fname, r.line, r.name, "ref") for r in refs]
             return tags, True
@@ -456,15 +419,11 @@ class RepoMap:
             language = load_language(lang)
             parser, query = _get_parser_and_query(lang, language, scm_fname)
         except GrammarNotInstalled as err:
-            if lang not in _WARNED_MISSING_GRAMMARS:
-                _WARNED_MISSING_GRAMMARS.add(lang)
-                self.output_handlers["warning"](str(err))
+            self._warn_missing_grammar(lang, str(err))
             return [], False
         except Exception as err:
             self.output_handlers["error"](f"Skipping file {fname}: {err}")
             return [], False
-        _WARNED_MISSING_GRAMMARS.discard(lang)
-
         if parser is None or query is None:
             return [], True
 
@@ -559,7 +518,7 @@ class RepoMap:
                 key: object = tag.name
                 if godot.is_link_name(tag.name):
                     if godot_root is None:
-                        godot_root = godot.find_project_root(fname) or ""
+                        godot_root = godot.find_project_root(fname, self.checkout_boundary) or ""
                     key = (godot_root, tag.name)
                 if tag.kind == "def":
                     defines[key].add(rel_fname)

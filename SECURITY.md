@@ -46,8 +46,10 @@ Authentication, authorization, isolation, and process sandboxing are caller/envi
 
 - **Heuristic redaction:** regex rules can miss unusual secret formats and can redact false positives.
 - **Path disclosure:** errors and reports may include local absolute paths.
-- **Path containment:** symlink and path containment are not explicitly enforced as a security boundary.
-- **Trusted MCP inputs:** MCP tool inputs are treated as trusted local requests.
+- **Path containment:** the Codex plugin checks the user-bound checkout and rejects
+  file arguments resolving outside it. Normal scanning skips file symlinks. These
+  are application checks, separate from operating system sandboxing.
+- **Trusted MCP inputs:** standalone MCP callers supply the local project root.
 - **No auth/z:** the stdio MCP server does not authenticate or authorize callers.
 - **No hard timeouts:** large or adversarial files/repos can spend CPU in parsing, graph ranking, Pygments tokenization, or rendering.
 - **Weak input bounds:** `token_limit`, `max_results`, and `context_lines` are normalized in some cases but not enforced as strict security limits.
@@ -146,7 +148,7 @@ Caveats:
 - Pygments can be slower on pathological inputs.
 - Token counts are estimates, not exact model tokenization.
 
-### `src/privrepomap/scm.py` and `queries/`
+### `src/privrepomap/scm.py` and `src/privrepomap/queries/`
 
 Severity: **low** with trusted project files, **medium** if `PRIVREPOMAP_QUERIES` is untrusted.
 
