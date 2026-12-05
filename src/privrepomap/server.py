@@ -25,7 +25,7 @@ os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 from fastmcp import FastMCP, settings
 
 from .filescan import find_src_files, is_test_path, read_text
-from .godot import is_link_name
+from .langs import LINK_PREFIXES, is_link_name
 from .redact import redact
 from .repomap import RepoMap
 from .tokenizer import count_tokens
@@ -284,7 +284,7 @@ def _run_search_identifiers(
     query_lower = query.lower()
     # Godot ``res://`` path tags are graph plumbing; only surface them
     # (defs and refs alike) when the caller is actually searching for a path.
-    path_query = query.startswith("res://")
+    path_query = query.startswith(LINK_PREFIXES)
 
     # Matching defs come from the already-ranked list (best first).
     scored: List[tuple] = []

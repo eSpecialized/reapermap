@@ -23,7 +23,7 @@ v0.2 adds a persistent SQLite symbol index with fast CLI navigation (`find`, `re
 # Setup (editable install into a venv)
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[test]"
-privrepomap-fetch-grammars python swift javascript gdscript   # once; the only networked step
+privrepomap-fetch-grammars python swift javascript gdscript c cpp   # once; the only networked step
 
 # Run CLI
 privrepomap .                              # map cwd, 8192-token budget
@@ -95,6 +95,11 @@ file to read first.
    *reference* paths, and scene `[connection]`s *reference* signal and method names.
    `res://` tags are graph-only: they are filtered out of the rendered map and out of
    `search_identifiers` unless the query is a `res://` path.
+2c. **`langs.py`** — language detection (`detect_lang`: extra C++ suffixes, `.h` sniffed as C
+   or C++ from its content), language *families* (a ref only resolves to a def in its own family,
+   or Swift → C via `INTEROP`; used by index ranks, `query.py` and the map graph), and C/C++
+   `#include` link tags (`include:<basename>`, graph-only like `res://`; see `is_link_name`).
+   Stdlib-only at import time.
 3. **`repomap.py` tag extraction** — `get_tags_raw()` parses each file with the pure
    `tree_sitter` `Parser` + `Query` API (NOT the language-pack's native parser, whose
    trees are incompatible with `tree_sitter.Query`) and emits `Tag(rel_fname, fname,

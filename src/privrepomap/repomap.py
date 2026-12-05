@@ -22,7 +22,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 import networkx as nx
 from grep_ast import TreeContext
 
-from . import godot
+from . import godot, langs
 from .filescan import read_text
 from .grammars import GrammarNotInstalled, load_language
 from .importance import filter_important_files
@@ -166,15 +166,18 @@ def _cache_only_tree_context(rel_fname: str, code: str) -> TreeContext:
     from grep_ast import filename_to_lang
     from tree_sitter import Parser
 
-    lang = filename_to_lang(rel_fname)
+    lang = langs.detect_lang(rel_fname, code)
     if not lang:
         raise ValueError(f"Unknown language for {rel_fname}")
     parser = Parser(load_language(lang))
+    # TreeContext only needs *a* known suffix (our parser is substituted);
+    # suffixes grep_ast lacks (.hh, .inl, ...) get a stand-in name.
+    ctx_name = rel_fname if filename_to_lang(rel_fname) else f"{rel_fname}.{lang}"
     with _TREE_CONTEXT_LOCK:
         original = ga.get_parser
         ga.get_parser = lambda _lang: parser
         try:
-            return TreeContext(rel_fname, code, color=False)
+            return TreeContext(ctx_name, code, color=False)
         finally:
             ga.get_parser = original
 
@@ -384,7 +387,6 @@ class RepoMap:
         compatible with ``tree_sitter.Query``.
         """
         try:
-            from grep_ast import filename_to_lang
             from tree_sitter import QueryCursor
         except ImportError:
             self.output_handlers["error"](
@@ -392,7 +394,7 @@ class RepoMap:
             )
             return [], False
 
-        lang = filename_to_lang(fname)
+        lang = langs.detect_lang(fname, code)
         scm_fname = get_scm_fname(lang) if lang else None
         if not scm_fname or not code:
             return [], True
@@ -438,6 +440,9 @@ class RepoMap:
                     )
         except Exception as exc:
             self.output_handlers["error"](f"Error parsing {fname}: {exc}")
+        if langs.family(lang) == "c":
+            tags.extend(Tag(rel_fname, fname, line, name, kind)
+                        for line, name, kind in langs.include_tags(rel_fname, code))
         return tags, True
 
     # -- ranking -----------------------------------------------------------
@@ -520,12 +525,22 @@ class RepoMap:
         for fname in included:
             graph.add_node(self.get_rel_fname(fname))
 
+        # A reference only links to definitions in its own language family
+        # (or across an interop bridge such as Swift -> C).
+        fams = {self.get_rel_fname(f): langs.family(langs.detect_lang(f))
+                for f in included}
         for key, ref_fnames in references.items():
             def_fnames = defines.get(key, set())
+            if not def_fnames:
+                continue
             name = key[1] if isinstance(key, tuple) else key
+            def_fams = {fams.get(d) for d in def_fnames}
             for ref_fname in ref_fnames:
+                rfam = fams.get(ref_fname)
+                own = rfam in def_fams
                 for def_fname in def_fnames:
-                    if ref_fname != def_fname:
+                    if ref_fname != def_fname and \
+                            langs.resolves(rfam, fams.get(def_fname), own):
                         graph.add_edge(ref_fname, def_fname, name=name)
 
         file_report = FileReport(
@@ -686,7 +701,7 @@ class RepoMap:
         )
         # Synthetic Godot ``res://`` path tags only carry graph edges; they
         # are not useful as map lines.
-        ranked_tags = [rt for rt in ranked_tags if not godot.is_link_name(rt[1].name)]
+        ranked_tags = [rt for rt in ranked_tags if not langs.is_link_name(rt[1].name)]
         if not ranked_tags:
             return None, file_report
 

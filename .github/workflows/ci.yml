@@ -30,7 +30,7 @@ jobs:
       # Map-time grammar loading is cache-only (no network). Install the
       # grammars the tests use once, explicitly, before the offline suite.
       - name: Fetch tree-sitter grammars
-        run: privrepomap-fetch-grammars python swift javascript gdscript
+        run: privrepomap-fetch-grammars python swift javascript gdscript c cpp
 
       - name: Run lint
         run: ruff check src tests

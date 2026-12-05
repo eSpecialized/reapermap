@@ -16,12 +16,12 @@ from __future__ import annotations
 import os
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from . import godot
+from . import godot, langs
 from .grammars import GrammarNotInstalled, load_language
 from .scm import get_scm_fname
 
 # Bump when extraction output changes; stale index rows are then rebuilt.
-EXTRACTOR_VERSION = 5
+EXTRACTOR_VERSION = 6
 
 
 class Sym(NamedTuple):
@@ -41,13 +41,9 @@ class Ref(NamedTuple):
     text: str
 
 
-def lang_for(path: str) -> Optional[str]:
-    from grep_ast import filename_to_lang
-
-    try:
-        return filename_to_lang(path)
-    except Exception:
-        return None
+def lang_for(path: str, code: Optional[str] = None) -> Optional[str]:
+    """tree-sitter language for path (code lets a .h header be sniffed as C or C++)."""
+    return langs.detect_lang(path, code)
 
 
 def indexable_suffixes() -> Tuple[str, ...]:
@@ -55,6 +51,7 @@ def indexable_suffixes() -> Tuple[str, ...]:
     from grep_ast.parsers import PARSERS
 
     sufs = {ext.lower() for ext, lang in PARSERS.items() if get_scm_fname(lang)}
+    sufs |= {ext for ext, lang in langs.EXT_LANGS.items() if get_scm_fname(lang)}
     return tuple(sorted(sufs | set(godot.RESOURCE_SUFFIXES)))
 
 
@@ -82,7 +79,7 @@ DEF_NODE_TYPES = {
 # Definition kinds that can enclose code (scopes for refs / containers for defs).
 SCOPE_KINDS = {
     "class", "struct", "enum", "actor", "extension", "protocol", "interface",
-    "function", "method", "constructor", "module",
+    "function", "method", "constructor", "destructor", "module", "namespace",
 }
 TYPE_KINDS = {"class", "struct", "enum", "actor", "extension", "protocol", "interface"}
 
@@ -98,7 +95,7 @@ _SWIFT_DECL_KEYWORDS = {"class", "struct", "enum", "actor", "extension"}
 # When one syntax node is captured as several ref kinds, keep the most specific.
 _REF_PRIORITY = {
     "inherits": 0, "emit": 1, "connect": 2, "call": 3, "import": 4,
-    "type": 5, "load": 6, "member": 7, "arg": 8,
+    "type": 5, "load": 6, "member": 7, "arg": 8, "read": 9,
 }
 
 _REF_KIND_ALIASES = {"class": "type", "implementation": "inherits"}
@@ -189,6 +186,80 @@ def _swift_decl_kind(node) -> Optional[str]:
     return None
 
 
+C_LANGS = {"c", "cpp", "cuda", "arduino"}
+
+# Declarator wrappers between a C/C++ name and the node that declares it.
+_C_DECLARATORS = {
+    "function_declarator", "pointer_declarator", "reference_declarator",
+    "parenthesized_declarator", "init_declarator", "array_declarator",
+    "qualified_identifier", "destructor_name", "attributed_declarator",
+}
+# A declaration under one of these is a local, not a file/namespace-scope one.
+_C_LOCAL_SCOPES = {
+    "compound_statement", "parameter_list", "for_statement", "for_range_loop",
+    "condition_clause", "catch_clause", "lambda_expression", "template_parameter_list",
+}
+
+
+def _c_scope_name(node) -> str:
+    if node is None:
+        return ""
+    if node.type == "template_type":
+        return _txt(node.child_by_field_name("name"))
+    return _txt(node)
+
+
+def _c_is_local(dn) -> bool:
+    cur = dn.parent
+    while cur is not None:
+        if cur.type in _C_LOCAL_SCOPES:
+            return True
+        cur = cur.parent
+    return False
+
+
+def _c_refine(n, kind):
+    """(def_node, name, kind, explicit_container) for a C/C++ name, or None to skip.
+
+    Walks out of the declarator wrappers to the declaring node: a function
+    name under a declaration without a body is a prototype; A::m / A::~A carry
+    their class as an explicit container; locals are dropped.
+    """
+    name = _txt(n)
+    scope = ""
+    dtor = False
+    cur = n.parent
+    while cur is not None and cur.type in _C_DECLARATORS:
+        if cur.type == "destructor_name":
+            dtor = True
+        elif cur.type == "qualified_identifier" and not scope:
+            scope = _c_scope_name(cur.child_by_field_name("scope"))
+        cur = cur.parent
+    dn = cur if cur is not None else n
+    k = kind
+    if kind == "function":
+        if dtor:
+            name = "~" + name
+        if dn.type == "function_definition":
+            k = "destructor" if dtor else "function"
+        elif dn.type in ("declaration", "field_declaration"):
+            k = "prototype"
+        elif dn.type == "type_definition":
+            k = "typealias"  # typedef int handler(void);
+        else:
+            return None  # friend declarations, parameters, ...
+    elif kind == "variable":
+        if dn.type != "declaration" or _c_is_local(dn):
+            return None
+    elif kind == "macro" and dn.type == "preproc_def" \
+            and dn.child_by_field_name("value") is None:
+        guard = dn.parent
+        if guard is not None and guard.type == "preproc_ifdef" \
+                and _txt(guard.child_by_field_name("name")) == name:
+            return None  # include guard
+    return dn, name, k, scope
+
+
 def _signature(def_node, lines: List[str]) -> str:
     row = def_node.start_point[0]
     if row >= len(lines):
@@ -228,6 +299,14 @@ def extract(fname: str, rel_fname: str, code: str, lang: Optional[str]
             except Exception as exc:  # one bad file must not abort the refresh
                 _warn_once(f"{lang}:{rel_fname}", f"skipping {rel_fname}: {exc}")
 
+    if lang in C_LANGS:
+        for line, name, kind in langs.include_tags(rel_fname, code):
+            if kind == "def":
+                syms.append(Sym(name, "file", 1, len(lines) or 1, "", rel_fname))
+            else:
+                text = lines[line - 1].strip()[:200] if 0 < line <= len(lines) else ""
+                refs.append(Ref(name, "import", line, "", text))
+
     if godot.is_godot_file(fname):
         syms_g, refs_g = _godot(fname, rel_fname, code, lines)
         syms.extend(syms_g)
@@ -252,6 +331,8 @@ def _tree_sitter(lang, code, lines, parser, query):
     # ---- definitions ---------------------------------------------------
     pending: List[tuple] = []  # (def_node, name, kind)
     seen_names: set = set()
+    c_lang = lang in C_LANGS
+    c_scope: Dict[int, str] = {}  # def node id -> explicit A:: container (C++)
 
     for cap, nodes in captures.items():
         if cap.startswith("name.definition."):
@@ -261,6 +342,15 @@ def _tree_sitter(lang, code, lines, parser, query):
                 if key in seen_names:
                     continue
                 seen_names.add(key)
+                if c_lang:
+                    refined = _c_refine(n, kind)
+                    if refined is None:
+                        continue
+                    dn, cname, k, cscope = refined
+                    if cscope:
+                        c_scope[dn.id] = cscope
+                    pending.append((dn, cname, k))
+                    continue
                 dn = _def_node(n)
                 k = kind
                 if lang == "swift" and kind == "extension" and not _is_last_type_id(n):
@@ -300,10 +390,13 @@ def _tree_sitter(lang, code, lines, parser, query):
         cur = node.parent
         while cur is not None:
             hit = info.get(cur.id)
-            if hit:
+            # C/C++: typedef/variable wrappers (typedef struct P {...} P;) own nothing.
+            if hit and (not c_lang or hit[1] in SCOPE_KINDS):
                 return hit
             cur = cur.parent
         return None
+
+    namespaces = {name for _dn, name, k in pending if k == "namespace"}
 
     defs: Dict[int, Tuple[str, str]] = {}  # scope-capable def node id -> (qualified, kind)
     syms: List[Sym] = []
@@ -314,6 +407,8 @@ def _tree_sitter(lang, code, lines, parser, query):
             owner_kind = None
         else:
             end_line = dn.end_point[0] + 1
+            if c_lang and dn.end_point[1] == 0 and dn.end_point[0] > dn.start_point[0]:
+                end_line -= 1  # preprocessor nodes end after their newline
             owner = _owner(dn)
             if owner is None:
                 container = "" if (name == file_class and k == "class") else file_class
@@ -323,8 +418,14 @@ def _tree_sitter(lang, code, lines, parser, query):
                 # qualified name (lexical nesting: A.m.inner).
                 container = owner[0].rpartition(".")[2] if owner[1] in TYPE_KINDS else owner[0]
                 owner_kind = owner[1]
+        if c_lang and dn.id in c_scope:  # out-of-line A::m
+            container = c_scope[dn.id]
+            owner_kind = "namespace" if container in namespaces else "class"
         if k == "function" and owner_kind in TYPE_KINDS:
             k = "method"
+        if c_lang and k in ("function", "method") and owner_kind in TYPE_KINDS \
+                and name == container.rpartition(".")[2]:
+            k = "constructor"
         if lang == "gdscript" and name == "_init" and k in ("function", "method"):
             k = "constructor"  # inner-class _init parses as a plain function_definition
         syms.append(Sym(name, k, dn.start_point[0] + 1, end_line, container,
