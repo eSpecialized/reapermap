@@ -19,7 +19,7 @@ from __future__ import annotations
 import fnmatch
 import os
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import List, Optional, Set, Tuple
 
 try:
     import pathspec
@@ -46,6 +46,8 @@ SKIP_DIRS = {
     # Godot editor caches (Godot 4 / Godot 3). Hidden-dir pruning already
     # covers them; listed explicitly so intent survives refactors.
     ".godot", ".import",
+    # privrepomap's own persistent index.
+    ".privrepomap",
 }
 
 _SKIP_DIRS_LOWER: Set[str] = {s.lower() for s in SKIP_DIRS}
@@ -260,6 +262,100 @@ def _matches_any_glob(rel_path: str, basename: str, globs: List[str]) -> bool:
     )
 
 
+def _keep_dir(d: str, current: str, root: Path, spec) -> bool:
+    """Shared directory-pruning rule for every repo walk."""
+    if d.lower() in _SKIP_DIRS_LOWER:
+        return False
+    if any(fnmatch.fnmatch(d, g) or fnmatch.fnmatch(d.lower(), g.lower()) for g in SKIP_DIR_GLOBS):
+        return False
+    if d.startswith(TAGS_CACHE_PREFIX):
+        return False
+    if d.startswith(".") and d not in {".github"}:
+        return False
+    if spec is not None:
+        rel = os.path.relpath(os.path.join(current, d), root).replace(os.sep, "/")
+        if spec.match_file(rel) or spec.match_file(rel + "/"):
+            return False
+    return True
+
+
+def walk_indexable(directory: str, suffixes: Tuple[str, ...]):
+    """Walk for the persistent index: only files with one of ``suffixes``.
+
+    Applies the same guards as :func:`find_src_files` (skip dirs, .gitignore,
+    secrets, size cap, binary sniff), but filters by suffix *first*, which
+    skips the expensive per-file gitignore match and binary sniff for the
+    images/audio/docs that dominate game repos.
+
+    Returns ``(files, dirs, watch)``: absolute file paths, every directory
+    walked (its mtime changes when entries are added/removed), and the
+    .gitignore / project.godot files whose edits must trigger a rescan.
+    """
+    root = Path(directory).resolve()
+    spec = _load_gitignore(root)
+    files: List[str] = []
+    dirs: List[str] = []
+    watch: List[str] = []
+    for current, dnames, fnames in os.walk(root):
+        dnames[:] = [d for d in dnames if _keep_dir(d, current, root, spec)]
+        dirs.append(current)
+        for fname in fnames:
+            if fname in (".gitignore", "project.godot"):
+                watch.append(os.path.join(current, fname))
+            if not fname.lower().endswith(suffixes):
+                continue
+            if is_secret_file(fname) or fname.endswith(SKIP_FILE_SUFFIXES):
+                continue
+            abs_path = os.path.join(current, fname)
+            if os.path.islink(abs_path):
+                continue  # never follow file symlinks (target may be outside/ignored)
+            if spec is not None and spec.match_file(os.path.relpath(abs_path, root)):
+                continue
+            try:
+                too_big = os.path.getsize(abs_path) > MAX_FILE_BYTES
+            except OSError:
+                continue
+            if too_big or _looks_binary(abs_path):
+                # Not indexed now, but watched: an in-place rewrite into valid
+                # source changes its mtime and triggers a rescan.
+                watch.append(abs_path)
+                continue
+            files.append(abs_path)
+    return files, dirs, watch
+
+
+def is_index_candidate(abs_path: str, root: str, suffixes: Tuple[str, ...],
+                       spec=False) -> bool:
+    """Would :func:`walk_indexable` include this single file? (hook fast path)"""
+    if os.path.islink(abs_path):
+        return False
+    rootp = Path(root).resolve()
+    try:
+        rel = Path(abs_path).resolve().relative_to(rootp)
+    except ValueError:
+        return False
+    name = rel.name
+    if not name.lower().endswith(suffixes) or is_secret_file(name):
+        return False
+    if name.endswith(SKIP_FILE_SUFFIXES):
+        return False
+    if spec is False:  # not supplied by the caller
+        spec = _load_gitignore(rootp)
+    cur = str(rootp)
+    for part in rel.parts[:-1]:
+        if not _keep_dir(part, cur, rootp, spec):
+            return False
+        cur = os.path.join(cur, part)
+    if spec is not None and spec.match_file(rel.as_posix()):
+        return False
+    try:
+        if os.path.getsize(abs_path) > MAX_FILE_BYTES:
+            return False
+    except OSError:
+        return False
+    return not _looks_binary(abs_path)
+
+
 def find_src_files(
     directory: str,
     respect_gitignore: bool = True,
@@ -312,22 +408,7 @@ def find_src_files(
         # Case-folded + glob support catches macOS Xcode "Build/", "DerivedData", etc.
         # Also prune directories matched by .gitignore (root + nested via the spec)
         # so we never descend into huge ignored build/ or DerivedData/ trees.
-        kept_dirs: List[str] = []
-        for d in dirs:
-            if d.lower() in _SKIP_DIRS_LOWER:
-                continue
-            if any(fnmatch.fnmatch(d, g) or fnmatch.fnmatch(d.lower(), g.lower()) for g in SKIP_DIR_GLOBS):
-                continue
-            if d.startswith(TAGS_CACHE_PREFIX):
-                continue
-            if d.startswith(".") and d not in {".github"}:
-                continue
-            if spec is not None:
-                rel = os.path.relpath(os.path.join(current, d), root).replace(os.sep, "/")
-                if spec.match_file(rel) or spec.match_file(rel + "/"):
-                    continue
-            kept_dirs.append(d)
-        dirs[:] = kept_dirs
+        dirs[:] = [d for d in dirs if _keep_dir(d, current, root, spec)]
 
         for fname in files:
             if is_secret_file(fname):

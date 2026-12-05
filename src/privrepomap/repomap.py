@@ -220,6 +220,7 @@ class RepoMap:
         map_mul_no_files: int = 8,
         refresh: str = "auto",
         exclude_unranked: bool = False,
+        tags_provider: Optional[Callable[[str, str], List[Tag]]] = None,
     ):
         self.map_tokens = map_tokens
         self.max_map_tokens = map_tokens
@@ -240,7 +241,13 @@ class RepoMap:
         self.tree_context_cache: Dict[str, TreeContext] = {}
         self.map_cache: Dict[tuple, Tuple[Optional[str], FileReport]] = {}
 
-        self.load_tags_cache()
+        # When set (the index-backed "privrepomap map"), tags come from the
+        # persistent index and the legacy diskcache is not created.
+        self.tags_provider = tags_provider
+        if tags_provider is None:
+            self.load_tags_cache()
+        else:
+            self.TAGS_CACHE = {}
 
     # -- caching -----------------------------------------------------------
 
@@ -316,6 +323,9 @@ class RepoMap:
         (a missing grammar is retried next time). Godot link tags depend on
         ``project.godot``, not just this file, so they are derived each call.
         """
+        if self.tags_provider is not None:
+            return self.tags_provider(fname, rel_fname)
+
         file_mtime = self.get_mtime(fname)
         if file_mtime is None:
             return []

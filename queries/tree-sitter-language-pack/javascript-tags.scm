@@ -86,3 +86,11 @@
 
 (new_expression
   constructor: (_) @name.reference.class) @reference.class
+
+; class A extends B
+(class_heritage (identifier) @name.reference.inherits) @reference.inherits
+
+(class_heritage (member_expression property: (property_identifier) @name.reference.inherits)) @reference.inherits
+
+; import { a, b as c } from "x"
+(import_specifier name: (identifier) @name.reference.import) @reference.import

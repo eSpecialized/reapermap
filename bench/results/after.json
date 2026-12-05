@@ -1,0 +1,626 @@
+{
+  "label": "after (v0.2.0)",
+  "runs": 3,
+  "repos": {
+    "FPS-explorer": {
+      "queries": [
+        "append",
+        "check",
+        "Valley",
+        "JsonRead",
+        "ViewmodelState",
+        "next_mode",
+        "TimeOfDay",
+        "_dress_piece",
+        "_far_boom",
+        "_chunk_mesh"
+      ],
+      "tools": {
+        "rg": {
+          "p50_ms": 17.4,
+          "p95_ms": 18.0,
+          "mean_hits": 169.7,
+          "per_query_hits": {
+            "append": 515,
+            "check": 542,
+            "Valley": 304,
+            "JsonRead": 306,
+            "ViewmodelState": 8,
+            "next_mode": 4,
+            "TimeOfDay": 10,
+            "_dress_piece": 2,
+            "_far_boom": 2,
+            "_chunk_mesh": 4
+          }
+        },
+        "grep": {
+          "p50_ms": 36.3,
+          "p95_ms": 41.2,
+          "mean_hits": 170.3,
+          "per_query_hits": {
+            "append": 515,
+            "check": 548,
+            "Valley": 304,
+            "JsonRead": 306,
+            "ViewmodelState": 8,
+            "next_mode": 4,
+            "TimeOfDay": 10,
+            "_dress_piece": 2,
+            "_far_boom": 2,
+            "_chunk_mesh": 4
+          }
+        },
+        "before:search": {
+          "p50_ms": 536.5,
+          "p95_ms": 567.4,
+          "mean_hits": 22.4,
+          "per_query_hits": {
+            "append": 50,
+            "check": 50,
+            "Valley": 50,
+            "JsonRead": 50,
+            "ViewmodelState": 6,
+            "next_mode": 4,
+            "TimeOfDay": 6,
+            "_dress_piece": 2,
+            "_far_boom": 2,
+            "_chunk_mesh": 4
+          }
+        },
+        "after:find": {
+          "p50_ms": 28.2,
+          "p95_ms": 28.7,
+          "mean_hits": 1.8,
+          "per_query_hits": {
+            "append": 2,
+            "check": 8,
+            "Valley": 1,
+            "JsonRead": 1,
+            "ViewmodelState": 1,
+            "next_mode": 1,
+            "TimeOfDay": 1,
+            "_dress_piece": 1,
+            "_far_boom": 1,
+            "_chunk_mesh": 1
+          }
+        },
+        "after:refs": {
+          "p50_ms": 28.3,
+          "p95_ms": 29.9,
+          "mean_hits": 22.4,
+          "per_query_hits": {
+            "append": 51,
+            "check": 51,
+            "Valley": 51,
+            "JsonRead": 51,
+            "ViewmodelState": 5,
+            "next_mode": 4,
+            "TimeOfDay": 6,
+            "_dress_piece": 1,
+            "_far_boom": 1,
+            "_chunk_mesh": 3
+          }
+        },
+        "after:callers": {
+          "p50_ms": 28.1,
+          "p95_ms": 29.6,
+          "mean_hits": 12,
+          "per_query_hits": {
+            "append": 51,
+            "check": 51,
+            "Valley": 2,
+            "JsonRead": 2,
+            "ViewmodelState": 3,
+            "next_mode": 4,
+            "TimeOfDay": 2,
+            "_dress_piece": 1,
+            "_far_boom": 1,
+            "_chunk_mesh": 3
+          }
+        }
+      },
+      "one_shot": {
+        "before:map_1k_warm_ms": 533.7,
+        "after:index_cold_ms": 757.9,
+        "after:index_noop_ms": 57.5,
+        "after:map_1k_warm_ms": 479.7
+      }
+    },
+    "RPG-Explorer": {
+      "queries": [
+        "check",
+        "line",
+        "is_empty",
+        "text",
+        "_army_state",
+        "_show_setup_with_options",
+        "_move_action",
+        "start_from_setup",
+        "_add_sight_lines",
+        "test_free_roll_does_not_change_fight_dice"
+      ],
+      "tools": {
+        "rg": {
+          "p50_ms": 11.3,
+          "p95_ms": 12.8,
+          "mean_hits": 317,
+          "per_query_hits": {
+            "check": 1330,
+            "line": 669,
+            "is_empty": 463,
+            "text": 691,
+            "_army_state": 4,
+            "_show_setup_with_options": 3,
+            "_move_action": 4,
+            "start_from_setup": 3,
+            "_add_sight_lines": 2,
+            "test_free_roll_does_not_change_fight_dice": 1
+          }
+        },
+        "grep": {
+          "p50_ms": 23.6,
+          "p95_ms": 28.1,
+          "mean_hits": 317.2,
+          "per_query_hits": {
+            "check": 1330,
+            "line": 670,
+            "is_empty": 463,
+            "text": 692,
+            "_army_state": 4,
+            "_show_setup_with_options": 3,
+            "_move_action": 4,
+            "start_from_setup": 3,
+            "_add_sight_lines": 2,
+            "test_free_roll_does_not_change_fight_dice": 1
+          }
+        },
+        "before:search": {
+          "p50_ms": 500.2,
+          "p95_ms": 510.2,
+          "mean_hits": 21.6,
+          "per_query_hits": {
+            "check": 50,
+            "line": 50,
+            "is_empty": 50,
+            "text": 50,
+            "_army_state": 4,
+            "_show_setup_with_options": 3,
+            "_move_action": 4,
+            "start_from_setup": 2,
+            "_add_sight_lines": 2,
+            "test_free_roll_does_not_change_fight_dice": 1
+          }
+        },
+        "after:find": {
+          "p50_ms": 28.1,
+          "p95_ms": 28.8,
+          "mean_hits": 15.2,
+          "per_query_hits": {
+            "check": 51,
+            "line": 51,
+            "is_empty": 3,
+            "text": 41,
+            "_army_state": 1,
+            "_show_setup_with_options": 1,
+            "_move_action": 1,
+            "start_from_setup": 1,
+            "_add_sight_lines": 1,
+            "test_free_roll_does_not_change_fight_dice": 1
+          }
+        },
+        "after:refs": {
+          "p50_ms": 27.8,
+          "p95_ms": 31.0,
+          "mean_hits": 21.5,
+          "per_query_hits": {
+            "check": 51,
+            "line": 51,
+            "is_empty": 51,
+            "text": 51,
+            "_army_state": 3,
+            "_show_setup_with_options": 2,
+            "_move_action": 3,
+            "start_from_setup": 1,
+            "_add_sight_lines": 1,
+            "test_free_roll_does_not_change_fight_dice": 1
+          }
+        },
+        "after:callers": {
+          "p50_ms": 27.8,
+          "p95_ms": 31.0,
+          "mean_hits": 19.1,
+          "per_query_hits": {
+            "check": 51,
+            "line": 51,
+            "is_empty": 51,
+            "text": 27,
+            "_army_state": 3,
+            "_show_setup_with_options": 2,
+            "_move_action": 3,
+            "start_from_setup": 1,
+            "_add_sight_lines": 1,
+            "test_free_roll_does_not_change_fight_dice": 1
+          }
+        }
+      },
+      "one_shot": {
+        "before:map_1k_warm_ms": 403.7,
+        "after:index_cold_ms": 640.1,
+        "after:index_noop_ms": 52.9,
+        "after:map_1k_warm_ms": 361.9
+      }
+    },
+    "Savers101": {
+      "queries": [
+        "check",
+        "frame",
+        "height",
+        "color",
+        "record_if_due",
+        "isPerfectLanding",
+        "_draw_base",
+        "ghostPuff",
+        "TargetLife",
+        "_draw_ground"
+      ],
+      "tools": {
+        "rg": {
+          "p50_ms": 29.9,
+          "p95_ms": 33.9,
+          "mean_hits": 876.8,
+          "per_query_hits": {
+            "check": 2063,
+            "frame": 2707,
+            "height": 1630,
+            "color": 2338,
+            "record_if_due": 8,
+            "isPerfectLanding": 7,
+            "_draw_base": 7,
+            "ghostPuff": 3,
+            "TargetLife": 3,
+            "_draw_ground": 2
+          }
+        },
+        "grep": {
+          "p50_ms": 151.1,
+          "p95_ms": 187.0,
+          "mean_hits": 878.5,
+          "per_query_hits": {
+            "check": 2067,
+            "frame": 2714,
+            "height": 1635,
+            "color": 2339,
+            "record_if_due": 8,
+            "isPerfectLanding": 7,
+            "_draw_base": 7,
+            "ghostPuff": 3,
+            "TargetLife": 3,
+            "_draw_ground": 2
+          }
+        },
+        "before:search": {
+          "p50_ms": 804.3,
+          "p95_ms": 960.9,
+          "mean_hits": 22.7,
+          "per_query_hits": {
+            "check": 50,
+            "frame": 50,
+            "height": 50,
+            "color": 50,
+            "record_if_due": 8,
+            "isPerfectLanding": 7,
+            "_draw_base": 6,
+            "ghostPuff": 2,
+            "TargetLife": 2,
+            "_draw_ground": 2
+          }
+        },
+        "after:find": {
+          "p50_ms": 30.1,
+          "p95_ms": 30.8,
+          "mean_hits": 20.5,
+          "per_query_hits": {
+            "check": 51,
+            "frame": 51,
+            "height": 44,
+            "color": 51,
+            "record_if_due": 1,
+            "isPerfectLanding": 1,
+            "_draw_base": 3,
+            "ghostPuff": 1,
+            "TargetLife": 1,
+            "_draw_ground": 1
+          }
+        },
+        "after:refs": {
+          "p50_ms": 29.4,
+          "p95_ms": 33.0,
+          "mean_hits": 22.3,
+          "per_query_hits": {
+            "check": 51,
+            "frame": 51,
+            "height": 51,
+            "color": 51,
+            "record_if_due": 7,
+            "isPerfectLanding": 6,
+            "_draw_base": 3,
+            "ghostPuff": 1,
+            "TargetLife": 1,
+            "_draw_ground": 1
+          }
+        },
+        "after:callers": {
+          "p50_ms": 29.5,
+          "p95_ms": 32.7,
+          "mean_hits": 21.7,
+          "per_query_hits": {
+            "check": 51,
+            "frame": 51,
+            "height": 44,
+            "color": 51,
+            "record_if_due": 7,
+            "isPerfectLanding": 6,
+            "_draw_base": 3,
+            "ghostPuff": 1,
+            "TargetLife": 2,
+            "_draw_ground": 1
+          }
+        }
+      },
+      "one_shot": {
+        "before:map_1k_warm_ms": 1441.2,
+        "after:index_cold_ms": 1479.6,
+        "after:index_noop_ms": 163.4,
+        "after:map_1k_warm_ms": 1191.5
+      }
+    },
+    "VikingDungeons": {
+      "queries": [
+        "Greybox",
+        "Undercroft",
+        "_expect",
+        "text",
+        "tier_name",
+        "get_warning_count",
+        "GDLintStrictHandler",
+        "_counsel_checks",
+        "_on_export_open_file",
+        "_use_skill"
+      ],
+      "tools": {
+        "rg": {
+          "p50_ms": 11.4,
+          "p95_ms": 12.3,
+          "mean_hits": 287.7,
+          "per_query_hits": {
+            "Greybox": 397,
+            "Undercroft": 1650,
+            "_expect": 303,
+            "text": 510,
+            "tier_name": 4,
+            "get_warning_count": 4,
+            "GDLintStrictHandler": 3,
+            "_counsel_checks": 2,
+            "_on_export_open_file": 2,
+            "_use_skill": 2
+          }
+        },
+        "grep": {
+          "p50_ms": 24.7,
+          "p95_ms": 28.5,
+          "mean_hits": 289.2,
+          "per_query_hits": {
+            "Greybox": 397,
+            "Undercroft": 1650,
+            "_expect": 303,
+            "text": 525,
+            "tier_name": 4,
+            "get_warning_count": 4,
+            "GDLintStrictHandler": 3,
+            "_counsel_checks": 2,
+            "_on_export_open_file": 2,
+            "_use_skill": 2
+          }
+        },
+        "before:search": {
+          "p50_ms": 479.3,
+          "p95_ms": 523.5,
+          "mean_hits": 21.7,
+          "per_query_hits": {
+            "Greybox": 50,
+            "Undercroft": 50,
+            "_expect": 50,
+            "text": 50,
+            "tier_name": 4,
+            "get_warning_count": 4,
+            "GDLintStrictHandler": 3,
+            "_counsel_checks": 2,
+            "_on_export_open_file": 2,
+            "_use_skill": 2
+          }
+        },
+        "after:find": {
+          "p50_ms": 28.1,
+          "p95_ms": 28.8,
+          "mean_hits": 5.8,
+          "per_query_hits": {
+            "Greybox": 3,
+            "Undercroft": 5,
+            "_expect": 1,
+            "text": 43,
+            "tier_name": 1,
+            "get_warning_count": 1,
+            "GDLintStrictHandler": 1,
+            "_counsel_checks": 1,
+            "_on_export_open_file": 1,
+            "_use_skill": 1
+          }
+        },
+        "after:refs": {
+          "p50_ms": 28.2,
+          "p95_ms": 29.6,
+          "mean_hits": 21.5,
+          "per_query_hits": {
+            "Greybox": 51,
+            "Undercroft": 51,
+            "_expect": 51,
+            "text": 51,
+            "tier_name": 3,
+            "get_warning_count": 3,
+            "GDLintStrictHandler": 2,
+            "_counsel_checks": 1,
+            "_on_export_open_file": 1,
+            "_use_skill": 1
+          }
+        },
+        "after:callers": {
+          "p50_ms": 28.0,
+          "p95_ms": 29.6,
+          "mean_hits": 9.3,
+          "per_query_hits": {
+            "Greybox": 2,
+            "Undercroft": 2,
+            "_expect": 51,
+            "text": 28,
+            "tier_name": 3,
+            "get_warning_count": 3,
+            "GDLintStrictHandler": 1,
+            "_counsel_checks": 1,
+            "_on_export_open_file": 1,
+            "_use_skill": 1
+          }
+        }
+      },
+      "one_shot": {
+        "before:map_1k_warm_ms": 408.4,
+        "after:index_cold_ms": 552.9,
+        "after:index_noop_ms": 52.8,
+        "after:map_1k_warm_ms": 375.7
+      }
+    },
+    "macfileusage": {
+      "queries": [
+        "human",
+        "offer_empty",
+        "confirm",
+        "tm_snapshots",
+        "usage",
+        "size_kb",
+        "cmd_history",
+        "targets",
+        "cmd_top",
+        "has_fda"
+      ],
+      "tools": {
+        "rg": {
+          "p50_ms": 6.0,
+          "p95_ms": 7.6,
+          "mean_hits": 5.6,
+          "per_query_hits": {
+            "human": 13,
+            "offer_empty": 9,
+            "confirm": 7,
+            "tm_snapshots": 5,
+            "usage": 6,
+            "size_kb": 7,
+            "cmd_history": 2,
+            "targets": 3,
+            "cmd_top": 2,
+            "has_fda": 2
+          }
+        },
+        "grep": {
+          "p50_ms": 51.7,
+          "p95_ms": 53.0,
+          "mean_hits": 14.3,
+          "per_query_hits": {
+            "human": 26,
+            "offer_empty": 18,
+            "confirm": 14,
+            "tm_snapshots": 10,
+            "usage": 16,
+            "size_kb": 14,
+            "cmd_history": 4,
+            "targets": 33,
+            "cmd_top": 4,
+            "has_fda": 4
+          }
+        },
+        "before:search": {
+          "p50_ms": 337.0,
+          "p95_ms": 340.1,
+          "mean_hits": 0,
+          "per_query_hits": {
+            "human": 0,
+            "offer_empty": 0,
+            "confirm": 0,
+            "tm_snapshots": 0,
+            "usage": 0,
+            "size_kb": 0,
+            "cmd_history": 0,
+            "targets": 0,
+            "cmd_top": 0,
+            "has_fda": 0
+          }
+        },
+        "after:find": {
+          "p50_ms": 24.2,
+          "p95_ms": 25.1,
+          "mean_hits": 1,
+          "per_query_hits": {
+            "human": 1,
+            "offer_empty": 1,
+            "confirm": 1,
+            "tm_snapshots": 1,
+            "usage": 1,
+            "size_kb": 1,
+            "cmd_history": 1,
+            "targets": 1,
+            "cmd_top": 1,
+            "has_fda": 1
+          }
+        },
+        "after:refs": {
+          "p50_ms": 24.2,
+          "p95_ms": 24.7,
+          "mean_hits": 1,
+          "per_query_hits": {
+            "human": 1,
+            "offer_empty": 1,
+            "confirm": 1,
+            "tm_snapshots": 1,
+            "usage": 1,
+            "size_kb": 1,
+            "cmd_history": 1,
+            "targets": 1,
+            "cmd_top": 1,
+            "has_fda": 1
+          }
+        },
+        "after:callers": {
+          "p50_ms": 24.1,
+          "p95_ms": 24.9,
+          "mean_hits": 1,
+          "per_query_hits": {
+            "human": 1,
+            "offer_empty": 1,
+            "confirm": 1,
+            "tm_snapshots": 1,
+            "usage": 1,
+            "size_kb": 1,
+            "cmd_history": 1,
+            "targets": 1,
+            "cmd_top": 1,
+            "has_fda": 1
+          }
+        }
+      },
+      "one_shot": {
+        "before:map_1k_warm_ms": 72.1,
+        "after:index_cold_ms": 39.1,
+        "after:index_noop_ms": 37.3,
+        "after:map_1k_warm_ms": 68.8
+      }
+    }
+  }
+}

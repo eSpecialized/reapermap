@@ -45,6 +45,20 @@ def test_map_generation_offline(no_network, fixture_repo):
     assert report.definition_matches > 0
 
 
+def test_index_and_queries_offline(no_network, fixture_repo, monkeypatch, capsys):
+    """The persistent index and every navigation command run with sockets blocked."""
+    from privrepomap import query
+
+    calls = _spy_download_paths(monkeypatch)
+    for argv in (["index"], ["find", "greet"], ["refs", "greet"], ["callers", "greet"],
+                 ["callees", "run"], ["impls", "Base"], ["outline", "main.py"],
+                 ["context", "run"], ["impact", "utils.py"], ["stats"]):
+        assert query.main(argv + ["--root", str(fixture_repo)]) == 0
+    out = capsys.readouterr().out
+    assert "utils.py:1" in out
+    assert calls == []
+
+
 def _spy_download_paths(monkeypatch):
     """Replace every network-capable loader with a call recorder.
 

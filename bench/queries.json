@@ -1,0 +1,62 @@
+{
+  "FPS-explorer": [
+    "append",
+    "check",
+    "Valley",
+    "JsonRead",
+    "ViewmodelState",
+    "next_mode",
+    "TimeOfDay",
+    "_dress_piece",
+    "_far_boom",
+    "_chunk_mesh"
+  ],
+  "RPG-Explorer": [
+    "check",
+    "line",
+    "is_empty",
+    "text",
+    "_army_state",
+    "_show_setup_with_options",
+    "_move_action",
+    "start_from_setup",
+    "_add_sight_lines",
+    "test_free_roll_does_not_change_fight_dice"
+  ],
+  "Savers101": [
+    "check",
+    "frame",
+    "height",
+    "color",
+    "record_if_due",
+    "isPerfectLanding",
+    "_draw_base",
+    "ghostPuff",
+    "TargetLife",
+    "_draw_ground"
+  ],
+  "VikingDungeons": [
+    "Greybox",
+    "Undercroft",
+    "_expect",
+    "text",
+    "tier_name",
+    "get_warning_count",
+    "GDLintStrictHandler",
+    "_counsel_checks",
+    "_on_export_open_file",
+    "_use_skill"
+  ],
+  "macfileusage": [
+    "human",
+    "offer_empty",
+    "confirm",
+    "tm_snapshots",
+    "usage",
+    "size_kb",
+    "cmd_history",
+    "targets",
+    "cmd_top",
+    "has_fda"
+  ]
+}

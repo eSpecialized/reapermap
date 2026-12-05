@@ -13,6 +13,10 @@ map (see `NOTICE`).
 
 The package name is `privrepomap`; the repo directory is `reapermap`.
 
+v0.2 adds a persistent SQLite symbol index with fast CLI navigation (`find`, `refs`, `callers`,
+`callees`, `impls`, `outline`, `context`, `impact`) and Claude Code hooks plus a skill
+(`privrepomap claude-install`). The CLI is the primary interface; MCP is secondary.
+
 ## Commands
 
 ```bash
@@ -25,6 +29,14 @@ privrepomap-fetch-grammars python swift javascript gdscript   # once; the only n
 privrepomap .                              # map cwd, 8192-token budget
 privrepomap src/ --map-tokens 2048
 privrepomap . --chat-files src/app/main.py --mentioned-idents handleClick
+
+# Fast navigation (persistent index in .privrepomap/, ~20-60 ms per query)
+privrepomap find Player ; privrepomap callers died ; privrepomap impls Drawable
+privrepomap context Player.take_damage ; privrepomap impact path/to/file.gd
+privrepomap claude-install --root /path/to/repo   # hooks + skill + .gitignore
+
+# Benchmarks vs rg/grep/previous version (see BENCHMARKS.md)
+python bench/run_bench.py run --corpus ~/source2026 --before-src <old>/src --after --out bench/results/after.json
 
 # Run MCP server (stdio)
 privrepomap-mcp
@@ -103,6 +115,34 @@ file to read first.
    snippets via `grep_ast.TreeContext`. `get_ranked_tags_map_uncached()` **binary-searches
    the number of tags** to include so the rendered output fits `max_map_tokens`. Final
    output always passes through `redact()`.
+
+### Persistent index (v0.2, the fast path)
+
+The navigation subcommands bypass the map pipeline:
+
+- **`entry.py`**: console entry point. It routes `find/refs/callers/...` to `query.py` *before*
+  importing anything heavy. Keep `query.py`, `index.py`, `redact.py` and the package `__init__`
+  (lazy `__getattr__`) free of networkx/grep_ast/tree_sitter/fastmcp imports at module
+  level. `tests/test_index.py::test_entry_routes_subcommands_without_heavy_imports` enforces this.
+- **`extract.py`**: richer extraction than `Tag`. Symbols carry kind (struct, protocol,
+  signal, ...), span, container and signature. Refs carry kind (call, type, member, inherits,
+  emit, connect, load, import), enclosing scope and the source line. Bump
+  `EXTRACTOR_VERSION` when output changes; the index fingerprint (this version plus
+  the bytes of every `.scm`) then forces a rebuild.
+- **`index.py`**: SQLite at `<repo>/.privrepomap/index.db`. Freshness works without a walk:
+  stat indexed files (re-parse changed ones) and watched dirs, `.gitignore` and
+  `project.godot` (any change triggers a full rescan via `filescan.walk_indexable`). Stores
+  per-file PageRank. `update_paths()` is the PostToolUse hook path.
+- **`query.py`**: the subcommands. All output goes through `redact()`.
+- **`claude.py`**: `hook session-start|post-edit` and `claude-install`. Hooks always exit 0.
+  stdout is the hook protocol channel.
+- **`docs/languages/<lang>/SUPPORTS.md`** is the spec. `tests/test_supports.py` parses its
+  ✅ rows (`sym:<kind>` / `ref:<kind>`) and checks them against
+  `tests/fixtures/languages/<lang>/`. Update both when changing a query.
+
+`claude-plugins/godot-lsp` is a separate Claude Code plugin (a stdio-to-TCP bridge to the Godot
+editor's LSP on localhost). It is not part of the privrepomap package, and its localhost
+socket is outside the package's zero-network invariant.
 
 `tokenizer.py` and `importance.py` are leaf helpers (token estimation; conventional
 "important file" detection, currently computed for parity but not yet used to bias

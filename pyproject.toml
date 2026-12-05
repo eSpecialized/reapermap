@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "privrepomap"
-version = "0.1.0"
+version = "0.2.0"
 description = "Private, offline, structural repository mapper (tree-sitter + PageRank). No network, no telemetry."
 requires-python = ">=3.11"
 dependencies = [
@@ -26,7 +26,7 @@ lint = ["ruff>=0.8.0"]
 dev = ["pytest>=7.0", "ruff>=0.8.0"]
 
 [project.scripts]
-privrepomap = "privrepomap.cli:main"
+privrepomap = "privrepomap.entry:main"
 privrepomap-mcp = "privrepomap.server:main"
 privrepomap-fetch-grammars = "privrepomap.grammars:main"
 
@@ -43,7 +43,7 @@ privrepomap = ["../../queries/**/*.scm"]
 target-version = "py311"
 line-length = 100
 src = ["src", "tests"]
-extend-exclude = [".repomap.tags.cache.v*"]
+extend-exclude = [".repomap.tags.cache.v*", "tests/fixtures"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
