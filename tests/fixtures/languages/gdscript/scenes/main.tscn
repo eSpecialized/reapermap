@@ -1,0 +1,10 @@
+[gd_scene load_steps=2 format=3 uid="uid://fixture"]
+
+[ext_resource type="Script" path="res://actors/player.gd" id="1_p"]
+
+[node name="Main" type="CharacterBody2D"]
+script = ExtResource("1_p")
+
+[node name="Button" type="Button" parent="."]
+
+[connection signal="pressed" from="Button" to="." method="_on_button_pressed"]

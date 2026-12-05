@@ -1,5 +1,8 @@
 (module (expression_statement (assignment left: (identifier) @name.definition.constant) @definition.constant))
 
+; Newer tree-sitter-python grammars put module-level assignments directly under module.
+(module (assignment left: (identifier) @name.definition.constant) @definition.constant)
+
 (class_definition
   name: (identifier) @name.definition.class) @definition.class
 
@@ -12,3 +15,16 @@
       (attribute
         attribute: (identifier) @name.reference.call)
   ]) @reference.call
+
+; Inheritance: class A(Base, mod.Mixin)
+(class_definition
+  superclasses: (argument_list
+    [(identifier) @name.reference.inherits
+     (attribute attribute: (identifier) @name.reference.inherits)])) @reference.inherits
+
+; Type annotations
+(type (identifier) @name.reference.type) @reference.type
+
+; from x import a, b
+(import_from_statement
+  name: (dotted_name (identifier) @name.reference.import)) @reference.import

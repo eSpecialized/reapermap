@@ -1,3 +1,6 @@
+# Local symbol index (never commit; the dir also carries its own "*" .gitignore)
+.privrepomap/
+
 # Local tags cache (never commit)
 .repomap.tags.cache.v*/
 **/.repomap.tags.cache.v*/

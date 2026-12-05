@@ -1,0 +1,13 @@
+{
+  "godot": {
+    "command": "python3",
+    "args": [
+      "${CLAUDE_PLUGIN_ROOT}/bin/godot_lsp_bridge.py"
+    ],
+    "extensionToLanguage": {
+      ".gd": "gdscript"
+    },
+    "restartOnCrash": true,
+    "maxRestarts": 3
+  }
+}

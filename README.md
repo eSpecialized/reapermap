@@ -40,8 +40,10 @@ tree sitter language pack from
   cannot see). privrepomap never calls that path at map time: install the
   grammars once with `privrepomap-fetch-grammars`, the only command that uses
   the network. A grammar that is not installed is skipped with a warning.
-- **Local, gitignored cache.** Tag cache lives in
-  `.repomap.tags.cache.v3/` and is gitignored.
+- **Local, gitignored index.** The symbol index lives in `.privrepomap/index.db`
+  (SQLite, stdlib). The directory carries its own `*` `.gitignore`, and
+  `claude-install` also adds it to the repo's `.gitignore`. The legacy map CLI's
+  tag cache lives in `.repomap.tags.cache.v3/`.
 
 ## Install
 
@@ -54,6 +56,66 @@ privrepomap-fetch-grammars                  # every language with a tags query
 privrepomap-fetch-grammars gdscript swift   # or just the ones you need
 privrepomap-fetch-grammars --list           # what is installed
 ```
+
+## Code navigation (fast, CLI-first)
+
+A persistent SQLite index makes symbol queries a fresh process plus one SQL query.
+Typical warm latency is 20–60 ms on the Godot/Swift repos in [BENCHMARKS.md](BENCHMARKS.md),
+compared with 340–800 ms for v0.1's search and 6–150 ms for `rg`/`grep`. The difference
+from rg is that results are exact definitions and references, with no matches from
+comments, strings or assets.
+
+```bash
+privrepomap find Player                 # definitions (substring; --exact, --kind class,struct)
+privrepomap refs take_damage            # every reference (--kind call,type,inherits,emit,connect,load)
+privrepomap callers died                # call / signal emit / connect sites + enclosing function
+privrepomap callees Player._ready       # what it calls, resolved to file:line
+privrepomap impls Drawable              # subclasses, protocol conformers, Godot extends, extensions
+privrepomap outline actors/player.gd    # definitions in one file
+privrepomap context Player.take_damage  # source + members + callers + callees
+privrepomap impact actors/fx.gd         # files likely affected by a change
+privrepomap refs res://actors/fx.gd     # every scene/script that loads a file
+privrepomap map --map-tokens 2048       # PageRank map, fed from the index
+privrepomap index [--rebuild] | stats   # build/inspect the index
+```
+
+Every command takes `--json` and `--root`. The index refreshes itself on each
+query: it stats known files and directories, re-parses only what changed, and
+does a full rescan only when a directory or `.gitignore` changes.
+
+Language coverage: [SUPPORTS.md](SUPPORTS.md) (Swift, GDScript/Godot, Python and
+JavaScript are verified per feature).
+
+## Claude Code integration (hooks + skill)
+
+```bash
+ln -s "$PWD/.venv/bin/privrepomap" ~/.local/bin/   # put it on PATH for hooks
+privrepomap claude-install --root /path/to/repo    # --dry-run to preview
+```
+
+This merges two hooks into `<repo>/.claude/settings.json`, keeping any
+existing settings:
+
+- **SessionStart:** refreshes the index and injects a compact orientation (most
+  central files, key symbols and the command cheat-sheet) as context.
+- **PostToolUse** (`Edit|Write|MultiEdit|NotebookEdit`): re-indexes only the edited file.
+
+It also writes the `.claude/skills/privrepomap/SKILL.md` skill, which tells Claude when
+to use which command and when plain `rg` is better. It adds `.privrepomap/` to the
+repo's `.gitignore` and builds the index. The hook commands are guarded with
+`command -v privrepomap … || true`, so a teammate without privrepomap installed
+sees nothing.
+
+LSP (optional, separate from privrepomap): Swift uses the official
+`swift-lsp` plugin (`sourcekit-lsp`). For GDScript,
+[`claude-plugins/godot-lsp`](claude-plugins/godot-lsp/README.md) bridges Claude
+Code to the Godot editor's language server.
+
+## Benchmarks
+
+`python bench/run_bench.py run --corpus <dir> --before-src <old src> --after --out …`
+times rg, `/usr/bin/grep`, the previous version and this one as fresh processes.
+Results: [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Godot projects
 

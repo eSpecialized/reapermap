@@ -1,0 +1,13 @@
+{
+  "name": "privrepomap-local",
+  "owner": {
+    "name": "privrepomap"
+  },
+  "plugins": [
+    {
+      "name": "godot-lsp",
+      "source": "./godot-lsp",
+      "description": "GDScript LSP bridge to the Godot editor (localhost:6005)."
+    }
+  ]
+}

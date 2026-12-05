@@ -1,0 +1,481 @@
+"""Fast code-navigation subcommands backed by the persistent index.
+
+    privrepomap find <name>        definitions (substring / glob / --exact)
+    privrepomap refs <name>        every reference (exact name)
+    privrepomap callers <name>     call / emit / connect sites + enclosing function
+    privrepomap callees <name>     what a function calls, resolved to definitions
+    privrepomap impls <type>       subclasses, conformers, Godot "extends", extensions
+    privrepomap outline <file>     definitions in one file
+    privrepomap context <name>     definition source + callers + callees
+    privrepomap impact <file|name> files likely affected by changing it
+    privrepomap index | stats | map
+    privrepomap hook session-start|post-edit     (Claude Code hooks)
+    privrepomap claude-install                   (write hooks + skill into a repo)
+
+This module only imports the stdlib, the index and the redactor, so a warm
+query is a fresh Python process + a few hundred stat() calls + one SQL query.
+Everything printed goes through redact(). No network access.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence
+
+from .index import Index, find_root
+from .redact import redact
+
+COMMANDS = (
+    "find", "refs", "callers", "callees", "impls", "outline", "context",
+    "impact", "index", "stats", "map", "hook", "claude-install",
+)
+
+KIND_PRIORITY = {
+    "class": 0, "struct": 0, "protocol": 0, "interface": 0, "enum": 0, "actor": 0,
+    "autoload": 0, "typealias": 1, "extension": 1, "signal": 1,
+    "function": 2, "method": 2, "constructor": 2,
+    "constant": 3, "case": 3, "property": 4, "resource": 5,
+}
+CALL_KINDS = ("call", "emit", "connect")
+CALLABLE_KINDS = ("function", "method", "constructor", "signal")
+TYPE_KINDS = ("class", "struct", "protocol", "interface", "enum", "actor", "extension")
+
+
+def _out(line: str = "") -> None:
+    sys.stdout.write(redact(line) + "\n")
+
+
+def _err(msg: str) -> None:
+    sys.stderr.write(f"privrepomap: {msg}\n")
+
+
+def _is_test(path: str) -> bool:
+    from .filescan import is_test_path
+
+    return is_test_path(path)
+
+
+def _split_qualified(name: str):
+    """'Viking._ready' -> ('Viking', '_ready'); '_ready' -> (None, '_ready')."""
+    if "." in name and not name.startswith("res://"):
+        container, _, base = name.rpartition(".")
+        return container, base
+    return None, name
+
+
+def _qual(s: dict) -> str:
+    return f"{s['container']}.{s['name']}" if s.get("container") else s["name"]
+
+
+def _emit(args, rows: List[dict], fmt) -> None:
+    if args.json:
+        sys.stdout.write(redact(json.dumps(rows, indent=1)) + "\n")
+        return
+    if not rows:
+        _out("(no results)")
+        return
+    for r in rows[: args.limit]:
+        _out(fmt(r))
+    if len(rows) > args.limit:
+        _out(f"... {len(rows) - args.limit} more (use -n {len(rows)})")
+
+
+def _defs_named(ix: Index, name: str, kinds: Optional[Sequence[str]] = None) -> List[dict]:
+    container, base = _split_qualified(name)
+    where, params = "s.name = ?", [base]
+    if container:
+        where += " AND s.container = ?"
+        params.append(container)
+    if kinds:
+        where += " AND s.kind IN (%s)" % ",".join("?" * len(kinds))
+        params.extend(kinds)
+    rows = ix.symbols(where, params)
+    rows.sort(key=lambda s: (KIND_PRIORITY.get(s["kind"], 9), _is_test(s["file"]),
+                             -s["rank"], s["file"], s["line"]))
+    return rows
+
+
+# ---- commands -------------------------------------------------------------
+
+def cmd_find(ix: Index, args) -> int:
+    pat = args.name
+    if args.exact:
+        rows = ix.symbols("s.name = ?", [pat], limit=5000)
+    elif any(c in pat for c in "*?["):
+        rows = ix.symbols("s.name GLOB ?", [pat], limit=5000)
+    else:
+        esc = pat.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = ix.symbols("s.name LIKE ? ESCAPE '\\'", [f"%{esc}%"], limit=5000)
+    if not pat.startswith("res://"):
+        rows = [r for r in rows if r["kind"] != "resource"]
+    if args.kind:
+        kinds = set(args.kind.split(","))
+        rows = [r for r in rows if r["kind"] in kinds]
+    low = pat.lower()
+
+    def key(r):
+        n = r["name"]
+        match = 0 if n == pat else 1 if n.lower() == low else 2 if n.lower().startswith(low) else 3
+        return (match, KIND_PRIORITY.get(r["kind"], 9), _is_test(r["file"]), -r["rank"],
+                r["file"], r["line"])
+
+    rows.sort(key=key)
+    _emit(args, rows, lambda r: f"{r['file']}:{r['line']}  {r['kind']:<11} {_qual(r)}  {r['signature']}")
+    return 0
+
+
+def _ref_rows(ix: Index, name: str, kinds: Optional[Sequence[str]] = None,
+              limit: int = 100000) -> List[dict]:
+    _container, base = _split_qualified(name)
+    where, params = "r.name = ?", [base]
+    if kinds:
+        where += " AND r.kind IN (%s)" % ",".join("?" * len(kinds))
+        params.extend(kinds)
+    rows = ix.refs(where, params, limit=limit)
+    rows.sort(key=lambda r: (_is_test(r["file"]), -r["rank"], r["file"], r["line"]))
+    return rows
+
+
+def _fmt_ref(r: dict) -> str:
+    scope = f" in {r['scope']}" if r["scope"] else ""
+    return f"{r['file']}:{r['line']}  {r['kind']:<8}{scope}  | {r['text']}"
+
+
+def cmd_refs(ix: Index, args) -> int:
+    kinds = args.kind.split(",") if args.kind else None
+    rows = _ref_rows(ix, args.name, kinds)
+    _emit(args, rows, _fmt_ref)
+    return 0
+
+
+def cmd_callers(ix: Index, args) -> int:
+    rows = _ref_rows(ix, args.name, CALL_KINDS + ("ref",))
+    _emit(args, rows, _fmt_ref)
+    if not rows and not args.json:
+        types = _defs_named(ix, args.name, TYPE_KINDS)
+        if types:
+            n = len(_ref_rows(ix, args.name))
+            _out(f"({args.name} is a {types[0]['kind']}; it is used, not called: "
+                 f"privrepomap refs {args.name} lists its {n} uses, impls {args.name} its subtypes)")
+    return 0
+
+
+def _callees_of(ix: Index, d: dict) -> List[dict]:
+    calls = ix.conn.execute(
+        "SELECT r.name, r.kind, MIN(r.line), COUNT(*) FROM refs r JOIN files f ON f.id=r.file_id "
+        "WHERE f.path=? AND r.line BETWEEN ? AND ? AND r.kind IN ('call','emit','connect') "
+        "GROUP BY r.name, r.kind ORDER BY MIN(r.line)",
+        (d["file"], d["line"], d["end_line"])).fetchall()
+    out = []
+    for name, kind, line, count in calls:
+        targets = ix.symbols("s.name = ? AND s.kind IN ('function','method','constructor','signal',"
+                             "'class','struct','actor','enum')", [name], limit=50)
+        targets.sort(key=lambda s: (s["file"] != d["file"], s["container"] != d["container"],
+                                    _is_test(s["file"]), -s["rank"]))
+        out.append({"name": name, "kind": kind, "line": line, "count": count,
+                    "targets": [f"{t['file']}:{t['line']}" for t in targets[:3]],
+                    "ambiguous": len(targets) > 1})
+    return out
+
+
+def cmd_callees(ix: Index, args) -> int:
+    defs = _defs_named(ix, args.name, CALLABLE_KINDS)
+    if not defs:
+        _out(f"(no function/method named {args.name})")
+        return 1
+    result = []
+    for d in defs[:5]:
+        result.append({"def": f"{d['file']}:{d['line']}", "name": _qual(d),
+                       "callees": _callees_of(ix, d)})
+    if args.json:
+        sys.stdout.write(redact(json.dumps(result, indent=1)) + "\n")
+        return 0
+    for item in result:
+        _out(f"== {item['name']}  ({item['def']})")
+        unresolved = []
+        for c in item["callees"]:
+            if c["targets"]:
+                more = " (+ambiguous)" if c["ambiguous"] else ""
+                verb = "" if c["kind"] == "call" else f"[{c['kind']}] "
+                _out(f"  {verb}{c['name']}  -> {c['targets'][0]}{more}")
+            else:
+                unresolved.append(c["name"])
+        if unresolved:
+            _out(f"  (external/builtin: {', '.join(unresolved)})")
+    return 0
+
+
+def _impls(ix: Index, name: str, depth: int) -> List[dict]:
+    out, frontier, seen = [], [name], {name}
+    for level in range(1, depth + 1):
+        nxt = []
+        for n in frontier:
+            for r in _ref_rows(ix, n, ("inherits",)):
+                sub = r["scope"] or Path(r["file"]).stem
+                out.append({"file": r["file"], "line": r["line"], "type": sub, "base": n,
+                            "depth": level, "text": r["text"]})
+                base = sub.rpartition(".")[2]
+                if base not in seen:
+                    seen.add(base)
+                    nxt.append(base)
+            for s in ix.symbols("s.name = ? AND s.kind = 'extension'", [n]):
+                out.append({"file": s["file"], "line": s["line"], "type": f"extension {n}",
+                            "base": n, "depth": level, "text": s["signature"]})
+        frontier = nxt
+        if not frontier:
+            break
+    return out
+
+
+def cmd_impls(ix: Index, args) -> int:
+    rows = _impls(ix, args.name, args.depth)
+    _emit(args, rows, lambda r: f"{'  ' * (r['depth'] - 1)}{r['file']}:{r['line']}  {r['type']}"
+                                f"  ({r['base']})  | {r['text']}")
+    return 0
+
+
+def _resolve_file(ix: Index, path: str) -> Optional[str]:
+    p = Path(path)
+    cands = [p] if p.is_absolute() else [Path.cwd() / p, ix.root / p]
+    for c in cands:
+        rel = ix.rel(str(c))
+        if ix.conn.execute("SELECT 1 FROM files WHERE path=?", (rel,)).fetchone():
+            return rel
+    hits = [r for (r,) in ix.conn.execute("SELECT path FROM files WHERE path LIKE ?", (f"%{path}",))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def cmd_outline(ix: Index, args) -> int:
+    rel = _resolve_file(ix, args.file)
+    if rel is None:
+        _err(f"not an indexed file: {args.file}")
+        return 1
+    rows = ix.symbols("f.path = ? AND s.kind <> 'resource' ORDER BY s.line", [rel], limit=5000)
+    _out(f"{rel}")
+    _emit(args, rows, lambda r: f"{r['line']:>5}  {'  ' if r['container'] else ''}"
+                                f"{r['kind']:<11} {r['name']}  {r['signature']}")
+    return 0
+
+
+def cmd_context(ix: Index, args) -> int:
+    from .filescan import read_text
+
+    defs = _defs_named(ix, args.name)
+    defs = [d for d in defs if d["kind"] != "resource"]
+    if not defs:
+        _out(f"(no definition named {args.name}; try: privrepomap find {args.name})")
+        return 1
+    result = []
+    for d in defs[: args.defs]:
+        code = read_text(str(ix.root / d["file"])) or ""
+        lines = code.splitlines()
+        end = min(d["end_line"], d["line"] + args.lines - 1)
+        body = lines[d["line"] - 1: end]
+        item = {"def": f"{d['file']}:{d['line']}-{d['end_line']}", "kind": d["kind"],
+                "name": _qual(d), "source": "\n".join(body),
+                "truncated": d["end_line"] > end}
+        cal = _ref_rows(ix, d["name"], CALL_KINDS)
+        item["callers"] = [f"{r['file']}:{r['line']} in {r['scope'] or '?'}" for r in cal[:12]]
+        item["callers_total"] = len(cal)
+        if d["kind"] in CALLABLE_KINDS:
+            item["callees"] = [c["name"] + (f" -> {c['targets'][0]}" if c["targets"] else "")
+                               for c in _callees_of(ix, d)]
+        if d["kind"] in TYPE_KINDS:
+            item["impls"] = [f"{r['file']}:{r['line']} {r['type']}" for r in _impls(ix, d["name"], 2)]
+            item["members"] = [f"{s['line']} {s['kind']} {s['name']}" for s in ix.symbols(
+                "s.container = ? AND f.path = ? ORDER BY s.line", [d["name"], d["file"]], limit=60)]
+        result.append(item)
+    if args.json:
+        sys.stdout.write(redact(json.dumps(result, indent=1)) + "\n")
+        return 0
+    for it in result:
+        _out(f"== {it['kind']} {it['name']}  {it['def']}")
+        for i, ln in enumerate(it["source"].splitlines()):
+            _out(f"{int(it['def'].split(':')[1].split('-')[0]) + i:>5}| {ln}")
+        if it["truncated"]:
+            _out("     | ... (truncated; --lines N for more)")
+        if it.get("members"):
+            _out(f"-- members ({len(it['members'])}): " + "; ".join(it["members"][:40]))
+        if it.get("impls"):
+            _out(f"-- subtypes/extensions ({len(it['impls'])}):")
+            for x in it["impls"][:15]:
+                _out(f"   {x}")
+        _out(f"-- callers ({it['callers_total']}):")
+        for x in it["callers"]:
+            _out(f"   {x}")
+        if it.get("callees") is not None:
+            _out("-- callees: " + (", ".join(it["callees"]) if it["callees"] else "(none)"))
+        _out()
+    return 0
+
+
+def cmd_impact(ix: Index, args) -> int:
+    rel = _resolve_file(ix, args.target)
+    if rel is not None:
+        names = [n for (n,) in ix.conn.execute(
+            "SELECT DISTINCT s.name FROM symbols s JOIN files f ON f.id=s.file_id WHERE f.path=?",
+            (rel,))]
+        exclude = rel
+    else:
+        names = [_split_qualified(args.target)[1]]
+        exclude = None
+    # Names defined in many files ("_ready", "update") say nothing about this
+    # file specifically; keep the distinctive ones (and res:// paths).
+    specific = []
+    for n in names:
+        (cnt,) = ix.conn.execute(
+            "SELECT COUNT(DISTINCT file_id) FROM symbols WHERE name=?", (n,)).fetchone()
+        if cnt <= args.max_defs or n.startswith("res://"):
+            specific.append(n)
+    hits: Dict[str, dict] = {}
+    for n in specific:
+        for r in _ref_rows(ix, n):
+            if r["file"] == exclude:
+                continue
+            h = hits.setdefault(r["file"], {"file": r["file"], "refs": 0, "names": set(),
+                                            "rank": r["rank"]})
+            h["refs"] += 1
+            h["names"].add(n)
+    rows = sorted(hits.values(), key=lambda h: (-len(h["names"]), -h["refs"], -h["rank"]))
+    for h in rows:
+        h["names"] = sorted(h["names"])
+    _emit(args, rows, lambda h: f"{h['file']}  ({h['refs']} refs via {', '.join(h['names'][:6])}"
+                                f"{'...' if len(h['names']) > 6 else ''})")
+    return 0
+
+
+def cmd_index(ix: Index, args) -> int:
+    if not args.quiet:
+        s = ix.stats()
+        langs = ", ".join(f"{k} {v}" for k, v in s["languages"].items())
+        _out(f"{s['root']}: {s['files']} files ({langs}), {s['symbols']} symbols, "
+             f"{s['refs']} refs  [{ix.last_refresh.get('parsed', 0)} parsed in "
+             f"{ix.last_refresh.get('ms', 0)} ms]")
+        if s["missing_grammar_files"]:
+            _err("some files need a grammar: run privrepomap-fetch-grammars <lang> "
+                 f"(e.g. {s['missing_grammar_files'][0]})")
+    return 0
+
+
+def cmd_stats(ix: Index, args) -> int:
+    sys.stdout.write(redact(json.dumps(ix.stats(), indent=1)) + "\n")
+    return 0
+
+
+def cmd_map(ix: Index, args) -> int:
+    from .filescan import read_text
+    from .repomap import RepoMap, Tag
+    from .tokenizer import count_tokens
+
+    tags = ix.all_tags()
+    root = str(ix.root)
+
+    def provider(fname: str, rel_fname: str):
+        return [Tag(rel_fname, fname, line, name, kind)
+                for line, name, kind in tags.get(rel_fname, ())]
+
+    rm = RepoMap(map_tokens=args.map_tokens, root=root,
+                 token_counter_func=lambda t: count_tokens(t, strategy="heuristic"),
+                 file_reader_func=read_text,
+                 output_handler_funcs={"info": _err, "warning": _err, "error": _err},
+                 tags_provider=provider)
+    chat = [str((Path.cwd() / f).resolve()) for f in (args.chat_files or [])]
+    others = [os.path.join(root, p) for p, _rank in ix.files()]
+    content, _report = rm.get_repo_map(
+        chat_files=chat, other_files=[o for o in others if o not in set(chat)],
+        mentioned_idents=set(args.mentioned_idents or []) or None)
+    _out(content or "No repository map generated.")
+    return 0
+
+
+# ---- argument parsing -------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--root", help="repository root (default: nearest .privrepomap/ or .git)")
+    common.add_argument("--json", action="store_true", help="machine-readable output")
+    common.add_argument("-n", "--limit", type=int, default=50, help="max rows (default 50)")
+    common.add_argument("--no-refresh", action="store_true",
+                        help="skip the freshness check (use the index as-is)")
+    common.add_argument("-v", "--verbose", action="store_true", help="timings on stderr")
+
+    p = argparse.ArgumentParser(prog="privrepomap", description="Offline code navigation.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("find", parents=[common], help="find definitions")
+    s.add_argument("name")
+    s.add_argument("--exact", action="store_true")
+    s.add_argument("--kind", help="comma list, e.g. class,struct,protocol")
+    s = sub.add_parser("refs", parents=[common], help="all references to a name")
+    s.add_argument("name")
+    s.add_argument("--kind", help="comma list: call,type,member,inherits,emit,connect,load,import")
+    s = sub.add_parser("callers", parents=[common], help="call/emit/connect sites")
+    s.add_argument("name")
+    s = sub.add_parser("callees", parents=[common], help="what a function calls")
+    s.add_argument("name")
+    s = sub.add_parser("impls", parents=[common], help="subtypes / conformers / extensions")
+    s.add_argument("name")
+    s.add_argument("--depth", type=int, default=3)
+    s = sub.add_parser("outline", parents=[common], help="definitions in a file")
+    s.add_argument("file")
+    s = sub.add_parser("context", parents=[common], help="source + callers + callees")
+    s.add_argument("name")
+    s.add_argument("--lines", type=int, default=80, help="max source lines per definition")
+    s.add_argument("--defs", type=int, default=3, help="max definitions shown")
+    s = sub.add_parser("impact", parents=[common], help="files affected by a file/symbol")
+    s.add_argument("target")
+    s.add_argument("--max-defs", type=int, default=3,
+                   help="ignore names defined in more than N files (default 3)")
+    s = sub.add_parser("index", parents=[common], help="build/refresh the index")
+    s.add_argument("--rebuild", action="store_true")
+    s.add_argument("-q", "--quiet", action="store_true")
+    sub.add_parser("stats", parents=[common], help="index statistics (JSON)")
+    s = sub.add_parser("map", parents=[common], help="token-budgeted PageRank map")
+    s.add_argument("--map-tokens", type=int, default=4096)
+    s.add_argument("--chat-files", nargs="*")
+    s.add_argument("--mentioned-idents", nargs="*")
+    return p
+
+
+HANDLERS = {
+    "find": cmd_find, "refs": cmd_refs, "callers": cmd_callers, "callees": cmd_callees,
+    "impls": cmd_impls, "outline": cmd_outline, "context": cmd_context,
+    "impact": cmd_impact, "index": cmd_index, "stats": cmd_stats, "map": cmd_map,
+}
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "hook":
+        from .claude import hook_main
+
+        return hook_main(argv[1:])
+    if argv and argv[0] == "claude-install":
+        from .claude import install_main
+
+        return install_main(argv[1:])
+    args = build_parser().parse_args(argv)
+    t0 = time.perf_counter()
+    # An explicit --root is used as given; otherwise search upward from cwd.
+    root = Path(args.root).resolve() if args.root else find_root()
+    ix = Index(str(root))
+    try:
+        if args.cmd == "index":
+            ix.refresh(full=True, rebuild=args.rebuild)
+        elif not args.no_refresh:
+            empty = ix.conn.execute("SELECT 1 FROM files LIMIT 1").fetchone() is None
+            if empty:
+                _err(f"building index for {root} (first run)...")
+            ix.refresh()
+        rc = HANDLERS[args.cmd](ix, args)
+    except BrokenPipeError:
+        rc = 0
+    finally:
+        ix.close()
+    if args.verbose:
+        _err(f"{args.cmd}: {ix.last_refresh} total {(time.perf_counter() - t0) * 1000:.1f} ms")
+    return rc
