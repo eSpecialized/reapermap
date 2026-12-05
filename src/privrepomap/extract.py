@@ -21,7 +21,7 @@ from .grammars import GrammarNotInstalled, load_language
 from .scm import get_scm_fname
 
 # Bump when extraction output changes; stale index rows are then rebuilt.
-EXTRACTOR_VERSION = 6
+EXTRACTOR_VERSION = 7
 
 
 class Sym(NamedTuple):
@@ -186,7 +186,7 @@ def _swift_decl_kind(node) -> Optional[str]:
     return None
 
 
-C_LANGS = {"c", "cpp", "cuda", "arduino"}
+C_LANGS = {"c", "cpp"}
 
 # Declarator wrappers between a C/C++ name and the node that declares it.
 _C_DECLARATORS = {
@@ -243,6 +243,8 @@ def _c_refine(n, kind):
         if dn.type == "function_definition":
             k = "destructor" if dtor else "function"
         elif dn.type in ("declaration", "field_declaration"):
+            if _c_is_local(dn):
+                return None  # Rect r(w, h); or a block-scope prototype
             k = "prototype"
         elif dn.type == "type_definition":
             k = "typealias"  # typedef int handler(void);

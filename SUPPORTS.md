@@ -23,7 +23,7 @@ elixir, elm, gleam, go, hcl, java, kotlin, lua, ocaml, ocaml_interface, php, pon
 properties, ql, r, racket, ruby, rust, scala, solidity, typescript, udev.
 
 References resolve only within a language family (C/C++/Objective-C share one; JS/TS share
-one; GDScript and Godot scenes share one); Swift may also reach a C/C++ name it does not define
+one; Java/Kotlin/Scala share one; C# is one; GDScript and Godot scenes share one); Swift may also reach a C/C++ name it does not define
 itself (bridging headers). A GDScript `fx` is never a use of a C `fx`.
 
 Each needs its grammar installed once (the only networked step):

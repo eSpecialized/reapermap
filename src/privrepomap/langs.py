@@ -33,6 +33,8 @@ _FAMILY = {
     "c": "c", "cpp": "c", "objc": "c", "arduino": "c", "cuda": "c",
     "javascript": "js", "typescript": "js", "tsx": "js",
     "gdscript": "godot",
+    "java": "jvm", "kotlin": "jvm", "scala": "jvm",
+    "csharp": "dotnet", "c_sharp": "dotnet",
 }
 # ref family -> def families it may resolve to when it has no def of its own.
 INTEROP = {"swift": ("c",)}
@@ -46,9 +48,13 @@ _COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 _STRINGS = re.compile(r'"(?:\\.|[^"\\\n])*"')
 _CPP_MARKERS = re.compile(
     r"^[ \t]*(?:namespace\b|template[ \t]*<|using[ \t]+namespace\b"
+    r"|using[ \t]+\w+[ \t]*="
     r"|(?:public|private|protected)[ \t]*:"
     r"|class[ \t]+\w+[^;()]*(?:\{|:[^:]|$))"
-    r"|\w::~?\w",
+    r"|\w::~?\w"
+    r"|\benum[ \t]+(?:class|struct)\b"
+    r"|\b(?:virtual|constexpr|nullptr|noexcept|override|typename|static_assert|decltype)\b"
+    r"|\boperator[ \t]*(?:[-+*/%^&|~!=<>,\[(]|new\b|delete\b|bool\b)",
     re.M)
 _INCLUDE = re.compile(r'^[ \t]*#[ \t]*(?:include|import)[ \t]*[<"]([^>"\n]+)[>"]', re.M)
 

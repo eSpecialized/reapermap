@@ -128,3 +128,55 @@ def test_legacy_h_parsed_as_cpp(mixed):
     (lang,) = mixed.conn.execute(
         "SELECT lang FROM files WHERE path = 'cxx/legacy.h'").fetchone()
     assert lang == "cpp"
+
+
+# ---- review round 1 regressions ---------------------------------------------
+
+@pytest.mark.parametrize("code", [
+    "enum class E { A };\n",
+    "using Foo = int;\n",
+    "struct S { virtual void f(); };\n",
+    "struct S { static constexpr int K = 3; };\n",
+    "bool operator==(const S&, const S&);\n",
+])
+def test_is_cpp_header_more_markers(code):
+    assert is_cpp_header(code)
+
+
+def _write(root: Path, files: dict) -> Index:
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    ix = Index(str(root))
+    ix.refresh(full=True)
+    return ix
+
+
+def test_block_scope_declarations_are_not_prototypes(tmp_path):
+    ix = _write(tmp_path, {"b.cpp": "class Rect { public: Rect(int, int); };\n"
+                                    "void run(int w, int h) { Rect r(w, h); int helper2(int); }\n"})
+    names = {n for (n,) in ix.conn.execute("SELECT name FROM symbols WHERE kind='prototype'")}
+    ix.close()
+    assert names == {"Rect"}
+
+
+def test_map_path_drops_locals_and_include_guards(tmp_path):
+    from privrepomap.repomap import RepoMap
+
+    (tmp_path / "a.h").write_text("#ifndef A_H\n#define A_H\nint compute(int x);\n#endif\n")
+    (tmp_path / "a.c").write_text('#include "a.h"\n'
+                                  "int compute(int x) { int localvar = x + 1; return localvar; }\n")
+    rm = RepoMap(root=str(tmp_path))
+    defs = {t.name for f in ("a.h", "a.c") for t in rm.get_tags_raw(str(tmp_path / f), f)
+            if t.kind == "def"}
+    assert "compute" in defs and "include:a.h" in defs
+    assert "localvar" not in defs and "A_H" not in defs
+
+
+def test_prototype_next_to_definition_is_not_ambiguous(tmp_path, capsys):
+    ix = _write(tmp_path, {"m.c": "int add(int a, int b);\nint add(int a, int b) { return a + b; }\n"
+                                  "int go(void) { return add(1, 2); }\n"})
+    out = _run(capsys, query.cmd_callees, ix, name="go")
+    ix.close()
+    assert "add  -> m.c:2" in out and "ambiguous" not in out

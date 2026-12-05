@@ -57,7 +57,7 @@ class FileReport:
 # v3: only complete tree-sitter tags are cached; Godot link tags are derived
 # fresh on each scan. (v2 entries could hold results from a scan that ran
 # before a grammar was installed, or stale autoload names.)
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 TAGS_CACHE_DIRNAME = f".repomap.tags.cache.v{CACHE_VERSION}"
 SQLITE_ERRORS = (sqlite3.OperationalError, sqlite3.DatabaseError)
 
@@ -180,6 +180,25 @@ def _cache_only_tree_context(rel_fname: str, code: str) -> TreeContext:
             return TreeContext(ctx_name, code, color=False)
         finally:
             ga.get_parser = original
+
+
+# path -> (mtime, lang): a .h header is sniffed from its content, so cache
+# the answer instead of re-reading every header on every map build.
+_LANG_CACHE: Dict[str, Tuple[float, Optional[str]]] = {}
+C_LANGS = {"c", "cpp"}
+
+
+def _cached_lang(fname: str) -> Optional[str]:
+    try:
+        mtime = os.path.getmtime(fname)
+    except OSError:
+        return langs.detect_lang(fname)
+    hit = _LANG_CACHE.get(fname)
+    if hit is not None and hit[0] == mtime:
+        return hit[1]
+    lang = langs.detect_lang(fname)
+    _LANG_CACHE[fname] = (mtime, lang)
+    return lang
 
 
 def _get_parser_and_query(lang: str, language, scm_fname: str):
@@ -415,6 +434,17 @@ class RepoMap:
         if parser is None or query is None:
             return [], True
 
+        if lang in C_LANGS:
+            # C/C++ captures need refinement (locals, include guards,
+            # prototypes, A::m); share the index's extractor so the map and
+            # the index agree. It also adds the #include link tags.
+            from .extract import extract
+
+            syms, refs, complete = extract(fname, rel_fname, code, lang)
+            tags = [Tag(rel_fname, fname, s.line, s.name, "def") for s in syms]
+            tags += [Tag(rel_fname, fname, r.line, r.name, "ref") for r in refs]
+            return tags, complete
+
         tags: List[Tag] = []
         try:
             tree = parser.parse(bytes(code, "utf-8"))
@@ -440,9 +470,6 @@ class RepoMap:
                     )
         except Exception as exc:
             self.output_handlers["error"](f"Error parsing {fname}: {exc}")
-        if langs.family(lang) == "c":
-            tags.extend(Tag(rel_fname, fname, line, name, kind)
-                        for line, name, kind in langs.include_tags(rel_fname, code))
         return tags, True
 
     # -- ranking -----------------------------------------------------------
@@ -527,8 +554,7 @@ class RepoMap:
 
         # A reference only links to definitions in its own language family
         # (or across an interop bridge such as Swift -> C).
-        fams = {self.get_rel_fname(f): langs.family(langs.detect_lang(f))
-                for f in included}
+        fams = {self.get_rel_fname(f): langs.family(_cached_lang(f)) for f in included}
         for key, ref_fnames in references.items():
             def_fnames = defines.get(key, set())
             if not def_fnames:

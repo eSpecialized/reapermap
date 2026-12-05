@@ -4,9 +4,10 @@ Grammar: `tree-sitter-cpp`. Query: `queries/tree-sitter-language-pack/cpp-tags.s
 `src/privrepomap/extract.py` (`_c_refine`).
 
 Files: `.cpp .cc .cxx .c++ .hpp .hh .hxx .h++ .inl .ipp .tpp`, and `.h` headers that use C++
-syntax: `namespace`, `template <`, `class X {` / `class X :`, `public:`/`private:`/`protected:`,
-or `A::b` outside comments and strings (`src/privrepomap/langs.py`, `is_cpp_header`). Any other
-`.h` is parsed as C.
+syntax outside comments and strings: `namespace`, `template <`, `class X {` / `class X :`,
+`public:`/`private:`/`protected:`, `using X =`, `enum class`, `A::b`, `virtual`, `constexpr`,
+`nullptr`, `noexcept`, `override`, `typename`, `static_assert`, `decltype` or `operator==`-style
+overloads (`src/privrepomap/langs.py`, `is_cpp_header`). Any other `.h` is parsed as C.
 
 Every row marked ✅ is verified by `tests/test_supports.py` against the fixture in
 `tests/fixtures/languages/cpp/`. The test parses this table and checks that the extractor emits the

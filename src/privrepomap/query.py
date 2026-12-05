@@ -176,15 +176,29 @@ def _ref_rows(ix: Index, name: str, kinds: Optional[Sequence[str]] = None,
     if kinds:
         where += " AND r.kind IN (%s)" % ",".join("?" * len(kinds))
         params.extend(kinds)
-    rows = ix.refs(where, params, limit=limit)
     # A use in another language is a different identifier (a GDScript `fx` is
     # not a C typedef `fx`), unless an interop bridge links them (Swift -> C).
+    # Filtered in SQL so the row cap keeps in-family uses.
     fams = _def_families(ix, base)
     if fams:
-        ok = resolvable_families(fams)
-        rows = [r for r in rows if family(r["lang"]) in ok]
+        clause, lang_params = _lang_clause(ix, resolvable_families(fams))
+        where += " AND " + clause
+        params.extend(lang_params)
+    rows = ix.refs(where, params, limit=limit)
     rows.sort(key=lambda r: (_is_test(r["file"]), -r["rank"], r["file"], r["line"]))
     return rows
+
+
+def _lang_clause(ix: Index, fams: set, col: str = "f.lang"):
+    """SQL condition (and params) for files whose language is in ``fams``."""
+    langs_ok = [lang for (lang,) in ix.conn.execute("SELECT DISTINCT lang FROM files")
+                if lang is not None and family(lang) in fams]
+    parts = []
+    if langs_ok:
+        parts.append(f"{col} IN (%s)" % ",".join("?" * len(langs_ok)))
+    if family(None) in fams:
+        parts.append(f"{col} IS NULL")
+    return ("(" + " OR ".join(parts) + ")" if parts else "0"), langs_ok
 
 
 def _def_families(ix: Index, name: str) -> set:
@@ -240,18 +254,26 @@ def _callees_of(ix: Index, d: dict) -> List[dict]:
     out = []
     dfam = family(d.get("lang"))
     for name, kind, line, count in calls:
+        # Which families define this name at all (uncapped), then fetch only
+        # targets this caller's language can mean.
+        all_fams = _def_families(ix, name)
+        tfams = {f for f in all_fams if resolves(dfam, f, dfam in all_fams)}
+        if not tfams:
+            out.append({"name": name, "kind": kind, "line": line, "count": count,
+                        "targets": [], "ambiguous": False})
+            continue
+        clause, lang_params = _lang_clause(ix, tfams)
         targets = ix.symbols("s.name = ? AND s.kind IN ('function','method','constructor',"
                              "'destructor','signal','class','struct','actor','enum','macro',"
-                             "'prototype')", [name], limit=50)
-        tfams = {family(t["lang"]) for t in targets}
-        targets = [t for t in targets
-                   if resolves(dfam, family(t["lang"]), dfam in tfams)]
+                             "'prototype') AND " + clause, [name, *lang_params], limit=50)
         targets.sort(key=lambda s: (s["kind"] == "prototype", s["file"] != d["file"],
                                     s["container"] != d["container"],
                                     _is_test(s["file"]), -s["rank"]))
+        # A header prototype next to its definition is not a second candidate.
+        real = [t for t in targets if t["kind"] != "prototype"]
         out.append({"name": name, "kind": kind, "line": line, "count": count,
                     "targets": [f"{t['file']}:{t['line']}" for t in targets[:3]],
-                    "ambiguous": len(targets) > 1})
+                    "ambiguous": len(real or targets) > 1})
     return out
 
 
