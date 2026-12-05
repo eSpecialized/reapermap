@@ -72,9 +72,25 @@ def _qual(s: dict) -> str:
     return f"{s['container']}.{s['name']}" if s.get("container") else s["name"]
 
 
+def _redact_obj(obj):
+    """Redact every string field *before* serialization: JSON escaping
+    (\" around a quoted secret) would otherwise hide it from the patterns."""
+    if isinstance(obj, str):
+        return redact(obj)
+    if isinstance(obj, list):
+        return [_redact_obj(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _redact_obj(v) for k, v in obj.items()}
+    return obj
+
+
+def _json_out(obj) -> None:
+    sys.stdout.write(redact(json.dumps(_redact_obj(obj), indent=1)) + "\n")
+
+
 def _emit(args, rows: List[dict], fmt) -> None:
     if args.json:
-        sys.stdout.write(redact(json.dumps(rows, indent=1)) + "\n")
+        _json_out(rows[: args.limit])
         return
     if not rows:
         _out("(no results)")
@@ -146,15 +162,28 @@ def _fmt_ref(r: dict) -> str:
     return f"{r['file']}:{r['line']}  {r['kind']:<8}{scope}  | {r['text']}"
 
 
+def _note_qualifier(name: str) -> None:
+    container, base = _split_qualified(name)
+    if container:
+        _err(f"note: qualifier '{container}.' ignored for references (receiver types are not "
+             f"resolved); showing every use of {base}. Qualifiers narrow find/context/callees.")
+
+
 def cmd_refs(ix: Index, args) -> int:
     kinds = args.kind.split(",") if args.kind else None
+    _note_qualifier(args.name)
     rows = _ref_rows(ix, args.name, kinds)
     _emit(args, rows, _fmt_ref)
     return 0
 
 
 def cmd_callers(ix: Index, args) -> int:
-    rows = _ref_rows(ix, args.name, CALL_KINDS + ("ref",))
+    _note_qualifier(args.name)
+    kinds = CALL_KINDS + ("ref",)
+    # A function passed as an argument (tween_callback(_finish)) is a call site.
+    if _defs_named(ix, _split_qualified(args.name)[1], CALLABLE_KINDS):
+        kinds += ("arg",)
+    rows = _ref_rows(ix, args.name, kinds)
     _emit(args, rows, _fmt_ref)
     if not rows and not args.json:
         types = _defs_named(ix, args.name, TYPE_KINDS)
@@ -168,9 +197,10 @@ def cmd_callers(ix: Index, args) -> int:
 def _callees_of(ix: Index, d: dict) -> List[dict]:
     calls = ix.conn.execute(
         "SELECT r.name, r.kind, MIN(r.line), COUNT(*) FROM refs r JOIN files f ON f.id=r.file_id "
-        "WHERE f.path=? AND r.line BETWEEN ? AND ? AND r.kind IN ('call','emit','connect') "
+        "WHERE f.path=? AND r.line BETWEEN ? AND ? AND r.scope = ? "
+        "AND r.kind IN ('call','emit','connect') "
         "GROUP BY r.name, r.kind ORDER BY MIN(r.line)",
-        (d["file"], d["line"], d["end_line"])).fetchall()
+        (d["file"], d["line"], d["end_line"], _qual(d))).fetchall()
     out = []
     for name, kind, line, count in calls:
         targets = ix.symbols("s.name = ? AND s.kind IN ('function','method','constructor','signal',"
@@ -193,7 +223,7 @@ def cmd_callees(ix: Index, args) -> int:
         result.append({"def": f"{d['file']}:{d['line']}", "name": _qual(d),
                        "callees": _callees_of(ix, d)})
     if args.json:
-        sys.stdout.write(redact(json.dumps(result, indent=1)) + "\n")
+        _json_out(result)
         return 0
     for item in result:
         _out(f"== {item['name']}  ({item['def']})")
@@ -256,7 +286,8 @@ def cmd_outline(ix: Index, args) -> int:
         _err(f"not an indexed file: {args.file}")
         return 1
     rows = ix.symbols("f.path = ? AND s.kind <> 'resource' ORDER BY s.line", [rel], limit=5000)
-    _out(f"{rel}")
+    if not args.json:
+        _out(f"{rel}")
     _emit(args, rows, lambda r: f"{r['line']:>5}  {'  ' if r['container'] else ''}"
                                 f"{r['kind']:<11} {r['name']}  {r['signature']}")
     return 0
@@ -277,7 +308,8 @@ def cmd_context(ix: Index, args) -> int:
         end = min(d["end_line"], d["line"] + args.lines - 1)
         body = lines[d["line"] - 1: end]
         item = {"def": f"{d['file']}:{d['line']}-{d['end_line']}", "kind": d["kind"],
-                "name": _qual(d), "source": "\n".join(body),
+                # Redact the block as a whole so multi-line secrets (PEM bodies) match.
+                "name": _qual(d), "source": redact("\n".join(body)),
                 "truncated": d["end_line"] > end}
         cal = _ref_rows(ix, d["name"], CALL_KINDS)
         item["callers"] = [f"{r['file']}:{r['line']} in {r['scope'] or '?'}" for r in cal[:12]]
@@ -291,7 +323,7 @@ def cmd_context(ix: Index, args) -> int:
                 "s.container = ? AND f.path = ? ORDER BY s.line", [d["name"], d["file"]], limit=60)]
         result.append(item)
     if args.json:
-        sys.stdout.write(redact(json.dumps(result, indent=1)) + "\n")
+        _json_out(result)
         return 0
     for it in result:
         _out(f"== {it['kind']} {it['name']}  {it['def']}")
@@ -321,9 +353,13 @@ def cmd_impact(ix: Index, args) -> int:
             "SELECT DISTINCT s.name FROM symbols s JOIN files f ON f.id=s.file_id WHERE f.path=?",
             (rel,))]
         exclude = rel
+        (groot,) = ix.conn.execute("SELECT godot_root FROM files WHERE path=?", (rel,)).fetchone()
+        same_project = {p for (p,) in ix.conn.execute(
+            "SELECT path FROM files WHERE godot_root IS ?", (groot,))}
     else:
         names = [_split_qualified(args.target)[1]]
         exclude = None
+        same_project = None
     # Names defined in many files ("_ready", "update") say nothing about this
     # file specifically; keep the distinctive ones (and res:// paths).
     specific = []
@@ -336,6 +372,9 @@ def cmd_impact(ix: Index, args) -> int:
     for n in specific:
         for r in _ref_rows(ix, n):
             if r["file"] == exclude:
+                continue
+            # res:// paths are per Godot project: same path in another project is another file.
+            if n.startswith("res://") and same_project is not None and r["file"] not in same_project:
                 continue
             h = hits.setdefault(r["file"], {"file": r["file"], "refs": 0, "names": set(),
                                             "rank": r["rank"]})
@@ -350,6 +389,9 @@ def cmd_impact(ix: Index, args) -> int:
 
 
 def cmd_index(ix: Index, args) -> int:
+    if args.json:
+        _json_out({**ix.stats(), "refresh": ix.last_refresh})
+        return 0
     if not args.quiet:
         s = ix.stats()
         langs = ", ".join(f"{k} {v}" for k, v in s["languages"].items())
@@ -363,7 +405,7 @@ def cmd_index(ix: Index, args) -> int:
 
 
 def cmd_stats(ix: Index, args) -> int:
-    sys.stdout.write(redact(json.dumps(ix.stats(), indent=1)) + "\n")
+    _json_out(ix.stats())
     return 0
 
 
@@ -389,7 +431,10 @@ def cmd_map(ix: Index, args) -> int:
     content, _report = rm.get_repo_map(
         chat_files=chat, other_files=[o for o in others if o not in set(chat)],
         mentioned_idents=set(args.mentioned_idents or []) or None)
-    _out(content or "No repository map generated.")
+    if args.json:
+        _json_out({"map": content or ""})
+    else:
+        _out(content or "No repository map generated.")
     return 0
 
 
@@ -412,7 +457,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--kind", help="comma list, e.g. class,struct,protocol")
     s = sub.add_parser("refs", parents=[common], help="all references to a name")
     s.add_argument("name")
-    s.add_argument("--kind", help="comma list: call,type,member,inherits,emit,connect,load,import")
+    s.add_argument("--kind", help="comma list: call,type,member,inherits,emit,connect,load,import,arg")
     s = sub.add_parser("callers", parents=[common], help="call/emit/connect sites")
     s.add_argument("name")
     s = sub.add_parser("callees", parents=[common], help="what a function calls")

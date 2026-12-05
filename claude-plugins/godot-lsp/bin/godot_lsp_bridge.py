@@ -100,10 +100,14 @@ def connect(timeout=1.0):
 def autostart(project):
     godot = os.environ.get("GODOT_BIN", "/Applications/Godot.app/Contents/MacOS/Godot")
     log("starting headless Godot editor for %s on port %d" % (project, PORT))
-    subprocess.Popen([godot, "--editor", "--headless", "--path", str(project),
-                      "--lsp-port", str(PORT)],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True)
+    try:
+        subprocess.Popen([godot, "--editor", "--headless", "--path", str(project),
+                          "--lsp-port", str(PORT)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as exc:
+        log("could not launch Godot (%s): %s" % (godot, exc))
+        return None
     for _ in range(120):
         time.sleep(0.5)
         s = connect()

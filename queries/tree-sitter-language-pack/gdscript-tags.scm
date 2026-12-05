@@ -48,7 +48,10 @@
 
 (extends_statement (type (identifier) @name.reference.inherits)) @reference.inherits
 
-(extends_statement (type (attribute (identifier) @name.reference.inherits))) @reference.inherits
+; extends Outer.Inner: only the last name is the base class; the qualifier is a type ref.
+(extends_statement (type (attribute (identifier) @name.reference.inherits .))) @reference.inherits
+
+(extends_statement (type (attribute (identifier) @name.reference.type))) @reference.type
 
 (binary_operator ["is" "as"] . (identifier) @name.reference.type) @reference.type
 

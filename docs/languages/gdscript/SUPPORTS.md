@@ -32,6 +32,7 @@ Status: ✅ supported · ⚠️ partial (see notes) · ❌ not supported
 | Attribute access (`Game.stats.kills`) | ✅ | `ref:member` | |
 | Type hints, `is` / `as`, `Array[T]` | ✅ | `ref:type` | |
 | `extends Foo` / `class X extends Foo` | ✅ | `ref:inherits` | → `impls Foo` (transitive) |
+| Identifiers passed as arguments | ✅ | `ref:arg` | values and callbacks (`tween_callback(_done)`); `callers` includes them only for functions |
 | Signal emit: `sig.emit()`, `emit_signal("sig")` | ✅ | `ref:emit` | → `callers sig` |
 | Signal connect: `sig.connect(cb)`, scene `[connection]` | ✅ | `ref:connect` | both the signal and the handler method |
 | `preload` / `load` / `extends "res://..."` / scene `ext_resource` | ✅ | `ref:load` | `refs res://path.gd` lists every user of a file |

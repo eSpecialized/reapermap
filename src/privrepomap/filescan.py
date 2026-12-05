@@ -320,7 +320,8 @@ def walk_indexable(directory: str, suffixes: Tuple[str, ...]):
     return files, dirs, watch
 
 
-def is_index_candidate(abs_path: str, root: str, suffixes: Tuple[str, ...]) -> bool:
+def is_index_candidate(abs_path: str, root: str, suffixes: Tuple[str, ...],
+                       spec=False) -> bool:
     """Would :func:`walk_indexable` include this single file? (hook fast path)"""
     rootp = Path(root).resolve()
     try:
@@ -332,7 +333,8 @@ def is_index_candidate(abs_path: str, root: str, suffixes: Tuple[str, ...]) -> b
         return False
     if name.endswith(SKIP_FILE_SUFFIXES):
         return False
-    spec = _load_gitignore(rootp)
+    if spec is False:  # not supplied by the caller
+        spec = _load_gitignore(rootp)
     cur = str(rootp)
     for part in rel.parts[:-1]:
         if not _keep_dir(part, cur, rootp, spec):

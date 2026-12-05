@@ -20,7 +20,7 @@ from .grammars import GrammarNotInstalled, load_language
 from .scm import get_scm_fname
 
 # Bump when extraction output changes; stale index rows are then rebuilt.
-EXTRACTOR_VERSION = 3
+EXTRACTOR_VERSION = 4
 
 
 class Sym(NamedTuple):
@@ -97,12 +97,21 @@ _SWIFT_DECL_KEYWORDS = {"class", "struct", "enum", "actor", "extension"}
 # When one syntax node is captured as several ref kinds, keep the most specific.
 _REF_PRIORITY = {
     "inherits": 0, "emit": 1, "connect": 2, "call": 3, "import": 4,
-    "type": 5, "load": 6, "member": 7,
+    "type": 5, "load": 6, "member": 7, "arg": 8,
 }
 
 _REF_KIND_ALIASES = {"class": "type", "implementation": "inherits"}
 
 _PARSER_QUERY_CACHE: Dict[str, tuple] = {}
+_WARNED: set = set()
+
+
+def _warn_once(key: str, msg: str) -> None:
+    if key not in _WARNED:
+        _WARNED.add(key)
+        import sys
+
+        sys.stderr.write(f"privrepomap: {msg}\n")
 
 
 def _parser_and_query(lang: str):
@@ -186,10 +195,16 @@ def extract(fname: str, rel_fname: str, code: str, lang: Optional[str]
         except GrammarNotInstalled:
             parser = query = None
             complete = False
+        except Exception as exc:  # e.g. a query incompatible with the grammar
+            _warn_once(lang, f"skipping {lang} tags: {exc}")
+            parser = query = None
         if parser is not None and query is not None:
-            s, r = _tree_sitter(lang, code, lines, parser, query)
-            syms.extend(s)
-            refs.extend(r)
+            try:
+                s, r = _tree_sitter(lang, code, lines, parser, query)
+                syms.extend(s)
+                refs.extend(r)
+            except Exception as exc:  # one bad file must not abort the refresh
+                _warn_once(f"{lang}:{rel_fname}", f"skipping {rel_fname}: {exc}")
 
     if godot.is_godot_file(fname):
         syms_g, refs_g = _godot(fname, rel_fname, code, lines)
@@ -268,6 +283,8 @@ def _tree_sitter(lang, code, lines, parser, query):
             container = "" if (name == file_class and k == "class") else _container(dn)
         if k == "function" and container:
             k = "method"
+        if lang == "gdscript" and name == "_init" and k in ("function", "method"):
+            k = "constructor"  # inner-class _init parses as a plain function_definition
         syms.append(Sym(name, k, dn.start_point[0] + 1, end_line, container,
                         _signature(dn, lines)))
         if k in SCOPE_KINDS:
@@ -338,12 +355,14 @@ def _gdscript_ref_kind(n, kind, extra, lines, scope_fn) -> str:
                 return "connect"
             if method == "new":
                 return "call"  # Foo.new(): instantiation counts as a call of Foo
-    # x.connect(_on_cb): the callback passed to connect().
-    if parent.type == "arguments" and parent.parent is not None:
+    # x.connect(_on_cb): the callback passed to connect(). Any other bare
+    # identifier argument is a value (or a callback), not a call.
+    if parent.type == "arguments":
         owner = parent.parent
-        if owner.type == "attribute_call" and owner.named_children \
+        if owner is not None and owner.type == "attribute_call" and owner.named_children \
                 and _txt(owner.named_children[0]) in _GD_CONNECT:
             return "connect"
+        return "arg"
     # emit_signal("name", ...) / connect("name", ...): string signal names.
     if parent.type == "call" and _txt(n) in ("emit_signal", "connect") \
             and parent.named_children and parent.named_children[0].id == n.id:

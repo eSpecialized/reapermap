@@ -51,33 +51,63 @@ CREATE INDEX IF NOT EXISTS refs_file ON refs(file_id);
 
 
 def find_root(start: Optional[str] = None) -> Path:
-    """Nearest ancestor holding .privrepomap/ or .git, else 'start'."""
+    """Nearest ancestor holding .privrepomap/ or .git, else 'start'.
+
+    Both markers are checked at each level, so a nested checkout (submodule)
+    wins over an indexed outer repository.
+    """
     here = Path(start or os.getcwd()).resolve()
     if here.is_file():
         here = here.parent
     for cand in (here, *here.parents):
-        if (cand / INDEX_DIRNAME / DB_NAME).is_file():
-            return cand
-    for cand in (here, *here.parents):
-        if (cand / ".git").exists():
+        if (cand / INDEX_DIRNAME / DB_NAME).is_file() or (cand / ".git").exists():
             return cand
     return here
 
 
 def _queries_fingerprint() -> str:
-    """Hash of the extractor version + every bundled tags query."""
-    from .extract import EXTRACTOR_VERSION
+    """Extractor version + identity (path, size, mtime) of every tags query.
+
+    Cheap enough (a few dozen stat calls) to check on every refresh, so an
+    upgraded extractor or an edited query invalidates a warm index.
+    """
+    from . import extract
     from .scm import _queries_root
 
-    h = hashlib.sha1(f"{SCHEMA_VERSION}:{EXTRACTOR_VERSION}".encode())
+    h = hashlib.sha1(f"{SCHEMA_VERSION}:{extract.EXTRACTOR_VERSION}".encode())
     root = _queries_root()
     if root is not None:
-        for p in sorted(root.rglob("*.scm")):
-            try:
-                h.update(p.name.encode() + p.read_bytes())
-            except OSError:
-                pass
+        h.update(str(root).encode())
+        for sub in sorted(os.scandir(root), key=lambda e: e.name):
+            if not sub.is_dir():
+                continue
+            for e in sorted(os.scandir(sub.path), key=lambda e: e.name):
+                if e.name.endswith(".scm"):
+                    st = e.stat()
+                    h.update(f"{sub.name}/{e.name}:{st.st_size}:{st.st_mtime_ns}".encode())
     return h.hexdigest()
+
+
+def _grammar_cache_stamp() -> Optional[str]:
+    """Identity of the local grammar cache (changes when a grammar is installed)."""
+    try:
+        import tree_sitter_language_pack as tslp
+
+        d = str(tslp.cache_dir())
+        names = sorted(os.listdir(d)) if os.path.isdir(d) else []
+        return f"{d}|{os.stat(d).st_mtime_ns if names else 0}|{len(names)}"
+    except Exception:
+        return None
+
+
+def _dir_stamp(path: str) -> Optional[str]:
+    """Cheap re-check of a stored grammar stamp without importing tslp."""
+    d = path.split("|", 1)[0]
+    try:
+        names = os.listdir(d)
+        return f"{d}|{os.stat(d).st_mtime_ns if names else 0}|{len(names)}"
+    except OSError:
+        return f"{d}|0|0"
 
 
 def pagerank(nodes: Sequence[int], edges: Dict[Tuple[int, int], float],
@@ -118,7 +148,20 @@ class Index:
     def __init__(self, root: str, db_path: Optional[str] = None):
         self.root = Path(root).resolve()
         self.db_path = Path(db_path) if db_path else self.root / INDEX_DIRNAME / DB_NAME
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        # The index holds copies of source lines: keep it owner-only, like a
+        # private checkout (dir 0700, db 0600; SQLite gives -wal/-shm the db's mode).
+        self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if db_path is None:
+            try:
+                if self.db_path.parent.stat().st_mode & 0o077:
+                    os.chmod(self.db_path.parent, 0o700)
+            except OSError:
+                pass
+        if not self.db_path.exists():
+            try:
+                os.close(os.open(self.db_path, os.O_CREAT | os.O_WRONLY, 0o600))
+            except OSError:
+                pass
         ignore = self.db_path.parent / ".gitignore"
         if db_path is None and not ignore.exists():
             try:
@@ -175,12 +218,21 @@ class Index:
         t0 = time.perf_counter()
         if not full and not rebuild and self._stale_watch():
             full = True
-        fingerprint = _queries_fingerprint() if (full or rebuild) else None
-        if rebuild or (fingerprint and fingerprint != self._meta("fingerprint")):
+        fingerprint = _queries_fingerprint()
+        if rebuild or fingerprint != self._meta("fingerprint"):
             with self.conn:
                 for t in ("files", "symbols", "refs", "watched"):
                     self.conn.execute(f"DELETE FROM {t}")
             full = True
+        # Files skipped for a missing grammar: retry once one has been installed
+        # (detected via the grammar cache directory; no tslp import when unchanged).
+        retry_incomplete = full
+        has_incomplete = self.conn.execute(
+            "SELECT 1 FROM files WHERE complete=0 LIMIT 1").fetchone() is not None
+        grammar_stamp = self._meta("grammar_stamp")
+        if has_incomplete and not full:
+            if grammar_stamp is None or _dir_stamp(grammar_stamp) != grammar_stamp:
+                retry_incomplete = True
 
         known = {p: (fid, m, s, c) for fid, p, m, s, c in
                  self.conn.execute("SELECT id, path, mtime, size, complete FROM files")}
@@ -218,13 +270,13 @@ class Index:
                 except OSError:
                     pass
         else:
-            for rel, (fid, m, s, _c) in known.items():
+            for rel, (fid, m, s, c) in known.items():
                 try:
                     st = os.stat(os.path.join(root, rel))
                 except OSError:
                     removed.append(fid)
                     continue
-                if st.st_mtime != m or st.st_size != s:
+                if st.st_mtime != m or st.st_size != s or (retry_incomplete and not c):
                     to_parse.append((os.path.join(root, rel), rel))
 
         changed = bool(to_parse or removed)
@@ -238,10 +290,18 @@ class Index:
                     self.conn.executemany(
                         "INSERT OR REPLACE INTO watched(path, mtime, is_dir) VALUES(?,?,?)",
                         watched_rows)
-                if fingerprint:
-                    self._set_meta("fingerprint", fingerprint)
+                self._set_meta("fingerprint", fingerprint)
                 if changed:
                     self._compute_ranks()
+        if retry_incomplete or (has_incomplete and grammar_stamp is None):
+            still = self.conn.execute(
+                "SELECT 1 FROM files WHERE complete=0 LIMIT 1").fetchone() is not None
+            stamp = _grammar_cache_stamp() if still else None
+            with self.conn:
+                if stamp:
+                    self._set_meta("grammar_stamp", stamp)
+                else:
+                    self.conn.execute("DELETE FROM meta WHERE k='grammar_stamp'")
         self.last_refresh = {
             "parsed": len(to_parse), "removed": len(removed), "full": full,
             "ms": round((time.perf_counter() - t0) * 1000, 1),
@@ -249,18 +309,17 @@ class Index:
         return self.last_refresh
 
     def _godot_projects_changed(self, watch: Iterable[str]) -> bool:
+        """True if any project.godot was added, removed, moved or edited."""
         old = {p: m for p, m in self.conn.execute(
             "SELECT path, mtime FROM watched WHERE path LIKE '%project.godot'")}
+        new = {}
         for w in watch:
-            if not w.endswith("project.godot"):
-                continue
-            try:
-                m = os.stat(w).st_mtime
-            except OSError:
-                continue
-            if old.get(self.rel(w)) not in (None, m):
-                return True
-        return False
+            if w.endswith("project.godot"):
+                try:
+                    new[self.rel(w)] = os.stat(w).st_mtime
+                except OSError:
+                    pass
+        return old != new
 
     def update_paths(self, abs_paths: Iterable[str]) -> int:
         """Re-index specific files (the PostToolUse hook path)."""
@@ -286,18 +345,49 @@ class Index:
             for fid in gone:
                 self._delete_file(fid)
             self._parse_files(todo)
-            # A new file changes its directory's mtime; record it so the next
-            # query does not mistake our own edit for an unknown change.
-            for abs_p, _rel in todo:
-                d = os.path.dirname(abs_p)
-                drel = self.rel(d) if d != str(self.root) else ""
-                try:
-                    self.conn.execute("UPDATE watched SET mtime=? WHERE path=? AND is_dir=1",
-                                      (os.stat(d).st_mtime, drel))
-                except OSError:
-                    pass
+            # Our own write may have changed the directory's mtime. Advance the
+            # watch only if the directory holds exactly the entries we know,
+            # so a sibling added by something else still triggers a rescan.
+            for d in {os.path.dirname(abs_p) for abs_p, _rel in todo}:
+                if self._dir_reconciled(d, sufs):
+                    drel = self.rel(d) if d != str(self.root) else ""
+                    try:
+                        self.conn.execute(
+                            "UPDATE watched SET mtime=? WHERE path=? AND is_dir=1",
+                            (os.stat(d).st_mtime, drel))
+                    except OSError:
+                        pass
             self._compute_ranks()
         return len(todo) + len(gone)
+
+    def _dir_reconciled(self, d: str, sufs) -> bool:
+        """Does directory d contain exactly the indexed files / watched subdirs?"""
+        from .filescan import _keep_dir, _load_gitignore, is_index_candidate
+
+        spec = _load_gitignore(self.root)
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            return False
+        drel = self.rel(d) if d != str(self.root) else ""
+        prefix = f"{drel}/" if drel else ""
+        indexed = {p for (p,) in self.conn.execute(
+            "SELECT path FROM files WHERE path LIKE ? ESCAPE '\\'",
+            (prefix.replace("%", "\\%").replace("_", "\\_") + "%",))
+            if "/" not in p[len(prefix):]}
+        watched_dirs = {p for (p,) in self.conn.execute("SELECT path FROM watched WHERE is_dir=1")}
+        seen_files = set()
+        for e in entries:
+            rel = prefix + e.name
+            if e.is_dir(follow_symlinks=False):
+                if rel in watched_dirs:
+                    continue
+                # an unwatched subdir is fine only if the walk would prune it
+                if _keep_dir(e.name, d, self.root, spec):
+                    return False
+            elif is_index_candidate(e.path, str(self.root), sufs, spec):
+                seen_files.add(rel)
+        return seen_files == indexed
 
     def _delete_file(self, fid: int) -> None:
         self.conn.execute("DELETE FROM symbols WHERE file_id=?", (fid,))
@@ -318,6 +408,11 @@ class Index:
                 continue
             code = read_text(abs_p)
             if code is None:
+                # No longer readable/eligible (e.g. grew past the size cap):
+                # drop stale rows rather than keep serving them.
+                row = self.conn.execute("SELECT id FROM files WHERE path=?", (rel,)).fetchone()
+                if row:
+                    self._delete_file(row[0])
                 continue
             lang = lang_for(abs_p)
             syms, refs, complete = extract(abs_p, rel, code, lang)

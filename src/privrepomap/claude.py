@@ -43,14 +43,15 @@ Code navigation (privrepomap, offline index; ~50 ms per query, exact
 definitions/references - no comment, string or asset noise). Prefer these over
 grep/rg for code symbols; use rg for free text, strings, comments and non-code files:
   privrepomap find <name>           definitions (substring; --exact, --kind class,struct,signal)
-  privrepomap refs <name>           every reference (--kind call,type,inherits,emit,connect,load)
+  privrepomap refs <name>           every reference (--kind call,type,inherits,emit,connect,load,arg)
   privrepomap callers <name>        call / signal emit / connect sites with enclosing function
   privrepomap callees <name>        what a function calls, resolved to file:line
   privrepomap impls <type>          subclasses, protocol conformers, Godot extends, extensions
   privrepomap outline <file>        definitions in one file
   privrepomap context <name>        source + members + callers + callees (use before editing)
   privrepomap impact <file|name>    files likely affected by a change
-Add --json for structured output; Type.member narrows (e.g. Viking._ready)."""
+Add --json for structured output. Type.member narrows find/context/callees
+(e.g. Viking._ready); refs/callers match by name only."""
 
 SKILL_MD = """---
 name: privrepomap

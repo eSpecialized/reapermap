@@ -86,7 +86,12 @@ def _time(cmd, env=None, cwd=None):
     p = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=cwd)
     ms = (time.perf_counter() - t) * 1000
     out = p.stdout.strip()
-    hits = int(out) if out.isdigit() else len([ln for ln in out.splitlines() if ln.strip()])
+    if out.isdigit():
+        return ms, int(out), p.returncode
+    # Count result rows only: privrepomap status lines such as "(no results)"
+    # or "... 9 more (use -n 11)" are not hits.
+    hits = len([ln for ln in out.splitlines()
+                if ln.strip() and not ln.startswith(("(", "... ", "privrepomap:"))])
     return ms, hits, p.returncode
 
 
@@ -146,14 +151,19 @@ def run(args) -> dict:
             if qs:
                 cmd, env = mk(qs[0])
                 _time(cmd, env)  # warm caches / page cache
-            samples, hits = [], []
+            samples, hits, failures = [], [], 0
+            ok_codes = (0, 1) if name in ("rg", "grep") else (0,)  # 1 = no match for rg/grep
             for q in qs:
                 cmd, env = mk(q)
                 for _ in range(args.runs):
-                    ms, h, _rc = _time(cmd, env)
+                    ms, h, rc = _time(cmd, env)
+                    if rc not in ok_codes:
+                        failures += 1
+                        continue
                     samples.append(ms)
                 hits.append(h)
             rres["tools"][name] = {
+                "failures": failures,
                 "p50_ms": _pct(samples, 50), "p95_ms": _pct(samples, 95),
                 "mean_hits": round(statistics.mean(hits), 1) if hits else 0,
                 "per_query_hits": dict(zip(qs, hits)),

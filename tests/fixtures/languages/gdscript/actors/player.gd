@@ -35,3 +35,4 @@ func _on_score(value: int) -> void:
 
 func _on_button_pressed() -> void:
 	take_damage(1)
+	create_tween().tween_callback(_on_died)
