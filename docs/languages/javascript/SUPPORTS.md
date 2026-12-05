@@ -1,6 +1,6 @@
 # JavaScript: what privrepomap supports
 
-Grammar: `tree-sitter-javascript`. Query: `queries/tree-sitter-language-pack/javascript-tags.scm`. TypeScript uses the separate `typescript` query and is not verified here.
+Grammar: `tree-sitter-javascript`. Query: `src/privrepomap/queries/tree-sitter-language-pack/javascript-tags.scm`. TypeScript uses the separate `typescript` query and is not verified here.
 
 Every row marked ✅ is verified by `tests/test_supports.py` against the fixture in
 `tests/fixtures/languages/javascript/`. The test parses this table and checks that the extractor emits the

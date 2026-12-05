@@ -24,7 +24,7 @@ from grep_ast import TreeContext
 
 from . import godot, langs
 from .filescan import read_text
-from .grammars import GrammarNotInstalled, load_language
+from .grammars import GrammarNotInstalled, load_language, missing_grammar_message
 from .importance import filter_important_files
 from .redact import redact
 from .scm import get_scm_fname
@@ -256,12 +256,26 @@ class RepoMap:
         refresh: str = "auto",
         exclude_unranked: bool = False,
         tags_provider: Optional[Callable[[str, str], List[Tag]]] = None,
+        checkout_only: bool = False,
     ):
         self.map_tokens = map_tokens
         self.max_map_tokens = map_tokens
         self.root = Path(root or os.getcwd()).resolve()
         self.token_count_func_internal = token_counter_func
-        self.read_text_func_internal = file_reader_func
+        self.checkout_boundary = self.root if checkout_only else None
+        if checkout_only:
+            def checkout_reader(filename: str) -> Optional[str]:
+                try:
+                    path = Path(filename).resolve()
+                except (OSError, RuntimeError):
+                    return None
+                if path.is_relative_to(self.root) and path.is_file():
+                    return file_reader_func(str(path))
+                return None
+
+            self.read_text_func_internal = checkout_reader
+        else:
+            self.read_text_func_internal = file_reader_func
         self.repo_content_prefix = repo_content_prefix
         self.verbose = verbose
         self.max_context_window = max_context_window
@@ -275,11 +289,13 @@ class RepoMap:
 
         self.tree_context_cache: Dict[str, TreeContext] = {}
         self.map_cache: Dict[tuple, Tuple[Optional[str], FileReport]] = {}
+        self.missing_grammars: Dict[str, str] = {}
 
         # When set (the index-backed "privrepomap map"), tags come from the
         # persistent index and the legacy diskcache is not created.
         self.tags_provider = tags_provider
-        if tags_provider is None:
+        # The desktop plugin never opens a checkout-supplied diskcache.
+        if tags_provider is None and not checkout_only:
             self.load_tags_cache()
         else:
             self.TAGS_CACHE = {}
@@ -397,14 +413,19 @@ class RepoMap:
         ts_tags, _complete = self._tree_sitter_tags(fname, rel_fname, code)
         return self._godot_tags(fname, rel_fname, code) + ts_tags
 
-    @staticmethod
-    def _godot_tags(fname: str, rel_fname: str, code: Optional[str]) -> List[Tag]:
+    def _godot_tags(self, fname: str, rel_fname: str, code: Optional[str]) -> List[Tag]:
         if not code or not godot.is_godot_file(fname):
             return []
         return [
             Tag(rel_fname, fname, line, name, kind)
-            for line, name, kind in godot.extract_tags(fname, code)
+            for line, name, kind in godot.extract_tags(fname, code, self.checkout_boundary)
         ]
+
+    def _warn_missing_grammar(self, lang: str, message: str) -> None:
+        self.missing_grammars[lang] = message
+        if lang not in _WARNED_MISSING_GRAMMARS:
+            _WARNED_MISSING_GRAMMARS.add(lang)
+            self.output_handlers["warning"](message)
 
     def _tree_sitter_tags(
         self, fname: str, rel_fname: str, code: Optional[str]
@@ -441,11 +462,7 @@ class RepoMap:
 
             syms, refs, complete = extract(fname, rel_fname, code, lang)
             if not complete:
-                if lang not in _WARNED_MISSING_GRAMMARS:
-                    _WARNED_MISSING_GRAMMARS.add(lang)
-                    self.output_handlers["warning"](
-                        f"tree-sitter grammar '{lang}' is not installed locally; run "
-                        f"`privrepomap-fetch-grammars {lang}` once (needs network)")
+                self._warn_missing_grammar(lang, missing_grammar_message(lang))
                 return [], False
             _WARNED_MISSING_GRAMMARS.discard(lang)
             tags = [Tag(rel_fname, fname, s.line, s.name, "def") for s in syms]
@@ -456,9 +473,7 @@ class RepoMap:
             language = load_language(lang)
             parser, query = _get_parser_and_query(lang, language, scm_fname)
         except GrammarNotInstalled as err:
-            if lang not in _WARNED_MISSING_GRAMMARS:
-                _WARNED_MISSING_GRAMMARS.add(lang)
-                self.output_handlers["warning"](str(err))
+            self._warn_missing_grammar(lang, str(err))
             return [], False
         except Exception as err:
             self.output_handlers["error"](f"Skipping file {fname}: {err}")
@@ -559,7 +574,7 @@ class RepoMap:
                 key: object = tag.name
                 if godot.is_link_name(tag.name):
                     if godot_root is None:
-                        godot_root = godot.find_project_root(fname) or ""
+                        godot_root = godot.find_project_root(fname, self.checkout_boundary) or ""
                     key = (godot_root, tag.name)
                 if tag.kind == "def":
                     defines[key].add(rel_fname)

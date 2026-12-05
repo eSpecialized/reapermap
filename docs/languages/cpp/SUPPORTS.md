@@ -1,6 +1,6 @@
 # C++: what privrepomap supports
 
-Grammar: `tree-sitter-cpp`. Query: `queries/tree-sitter-language-pack/cpp-tags.scm`, refined in
+Grammar: `tree-sitter-cpp`. Query: `src/privrepomap/queries/tree-sitter-language-pack/cpp-tags.scm`, refined in
 `src/privrepomap/extract.py` (`_c_refine`).
 
 Files: `.cpp .cc .cxx .c++ .hpp .hh .hxx .h++ .inl .ipp .tpp`, and `.h` headers that use C++

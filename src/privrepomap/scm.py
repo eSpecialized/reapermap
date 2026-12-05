@@ -1,6 +1,6 @@
 """Language -> tree-sitter tags query (``.scm``) file resolution.
 
-Query files are bundled in the repository ``queries/`` directory, split into
+Query files are bundled in the package's ``queries/`` directory, split into
 ``tree-sitter-language-pack`` and ``tree-sitter-languages`` collections. They
 are local data files; no network access is involved.
 """
@@ -58,8 +58,8 @@ _COLLECTIONS = ("tree-sitter-language-pack", "tree-sitter-languages")
 def _queries_root() -> Optional[Path]:
     """Locate the bundled ``queries/`` directory.
 
-    Honors the ``PRIVREPOMAP_QUERIES`` environment variable, otherwise
-    searches upward from this file for a ``queries`` directory.
+    Honors the ``PRIVREPOMAP_QUERIES`` environment variable, otherwise uses
+    the resource directory alongside this installed module.
     """
     env = os.environ.get("PRIVREPOMAP_QUERIES")
     if env:
@@ -67,12 +67,8 @@ def _queries_root() -> Optional[Path]:
         if p.is_dir():
             return p
 
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / "queries"
-        if candidate.is_dir():
-            return candidate
-    return None
+    root = Path(__file__).resolve().with_name("queries")
+    return root if root.is_dir() else None
 
 
 def get_scm_fname(lang: str) -> Optional[str]:

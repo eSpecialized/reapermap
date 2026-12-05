@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "reapermap": {
+      "command": "./bin/reapermap",
+      "args": ["mcp"],
+      "cwd": ".",
+      "env_vars": [
+        "REAPERMAP_RUNTIME",
+        "XDG_DATA_HOME",
+        "PRIVREPOMAP_QUERIES",
+        "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR"
+      ]
+    }
+  }
+}

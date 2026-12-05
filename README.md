@@ -25,7 +25,7 @@ tree sitter language pack from
 
 ## Privacy guarantees
 
-- **Strictly offline.** No network calls. Token counting is done with a local
+- **Offline after setup.** Maps and lookups make no network calls. Token counting uses a local
   estimator (`tiktoken` is intentionally *not* a dependency). A test suite
   monkeypatches `socket` to prove zero network access.
 - **No telemetry, no cloud sync, no embeddings.** Structural search only.
@@ -46,6 +46,11 @@ tree sitter language pack from
   tag cache lives in `.repomap.tags.cache.v3/`.
 
 ## Install
+
+The [releases page](https://github.com/eSpecialized/reapermap/releases) provides
+the wheel when a tagged release passes CI. See [wheel setup](docs/release-install.md)
+for a Python 3.11+ environment and explicit grammar provisioning. For development
+from this checkout:
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -83,8 +88,68 @@ Every command takes `--json` and `--root`. The index refreshes itself on each
 query: it stats known files and directories, re-parses only what changed, and
 does a full rescan only when a directory or `.gitignore` changes.
 
-Language coverage: [SUPPORTS.md](SUPPORTS.md) (Swift, GDScript/Godot, Python and
-JavaScript are verified per feature).
+### Verified language fixtures
+
+<!-- fixture-support:start -->
+| Language | Fixture checks |
+| --- | --- |
+| C | [Verified kinds](docs/languages/c/SUPPORTS.md) |
+| C++ | [Verified kinds](docs/languages/cpp/SUPPORTS.md) |
+| Godot / GDScript | [Verified kinds](docs/languages/gdscript/SUPPORTS.md) |
+| JavaScript | [Verified kinds](docs/languages/javascript/SUPPORTS.md) |
+| Python | [Verified kinds](docs/languages/python/SUPPORTS.md) |
+| Swift | [Verified kinds](docs/languages/swift/SUPPORTS.md) |
+<!-- fixture-support:end -->
+
+The tests index each language fixture and check that it produces the documented
+symbol and reference kinds. Several feature claims can share a kind. See
+[SUPPORTS.md](SUPPORTS.md) for scope and limitations.
+
+Download the `reapermap-coverage` artifact from a successful
+[CI run](https://github.com/eSpecialized/reapermap/actions/workflows/ci.yml).
+The workbook records the tested commit and the Python engine's statement and branch coverage.
+It is also attached to tagged releases.
+
+## Codex desktop plugin
+
+From this checkout, provision the pinned wheel and all six fixture grammars
+with Python 3.11 or newer. This setup uses the network once.
+
+```sh
+/bin/sh plugins/reapermap/bin/setup
+```
+
+Before a release is available, install the `build` package, run
+`python -m build --wheel`, and pass the wheel path to `bin/setup`. The runtime lives under
+`${XDG_DATA_HOME:-$HOME/.local/share}/reapermap/venv` by default.
+
+Open the Plugins directory in Codex and install **Reapermap** from
+**reapermap-local**. You can also install it from a terminal at the checkout root.
+
+```sh
+codex plugin marketplace add .
+codex plugin add reapermap@reapermap-local
+```
+
+Codex starts plugin MCP servers in their package directory. To choose which
+checkout Reapermap can read, run the launcher while inside that checkout.
+
+```sh
+plugin_dir="$PWD/plugins/reapermap"   # set this from the Reapermap source checkout
+cd /path/to/your/git/checkout
+"$plugin_dir/bin/reapermap" bind
+```
+
+Open a Codex chat in the bound checkout. Use the `repo-navigation` skill for
+indexed CLI commands, `repo_map` for an overview, and `search_identifiers` for
+ranked definitions and references. Pass the checkout's absolute root as
+`project_root`. Run `bind` again from a different checkout to switch the MCP
+scope for this local runtime.
+
+For a compact map when a chat starts, review and trust Reapermap's
+`SessionStart` hook under **Settings → Hooks**. Codex skips untrusted hooks
+and stops this hook after five seconds. File changes are picked up by the next
+indexed CLI query.
 
 ## Claude Code integration (hooks + skill)
 

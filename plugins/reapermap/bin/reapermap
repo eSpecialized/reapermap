@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+
+plugin_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+runtime=${REAPERMAP_RUNTIME:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/reapermap/venv"}
+python="$runtime/bin/python"
+
+case "${1:-}" in
+    bind|mcp|session-start) mode=$1 ;;
+    *) printf 'Usage: %s bind|mcp|session-start\n' "$0" >&2; exit 2 ;;
+esac
+
+if ! [ -x "$runtime/bin/privrepomap-mcp" ] ||
+    ! "$python" -I -c '
+import json
+import sys
+from importlib.metadata import version
+
+with open(sys.argv[1], encoding="utf-8") as manifest:
+    sys.exit(version("privrepomap") != json.load(manifest)["version"])
+' "$plugin_dir/plugin.json" >/dev/null 2>&1; then
+    printf 'Reapermap needs its pinned Python runtime. Run: /bin/sh "%s/bin/setup"\n' "$plugin_dir" >&2
+    [ "$mode" = session-start ] && exit 0
+    exit 1
+fi
+
+if [ "$mode" = session-start ]; then
+    exec "$python" -I -m privrepomap.codex
+fi
+checkout="$runtime/reapermap-checkout.json"
+if [ "$mode" = bind ]; then
+    exec "$python" -I -m privrepomap.codex --bind "$checkout"
+fi
+exec "$python" -I "$runtime/bin/privrepomap-mcp" --checkout-file "$checkout"

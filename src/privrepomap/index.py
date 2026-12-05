@@ -491,6 +491,10 @@ class Index:
 
     # -- queries ---------------------------------------------------------
 
+    def missing_grammars(self) -> List[str]:
+        return [lang for (lang,) in self.conn.execute(
+            "SELECT DISTINCT lang FROM files WHERE complete=0 AND lang IS NOT NULL ORDER BY lang")]
+
     def stats(self) -> Dict[str, object]:
         c = self.conn
         langs = dict(c.execute(

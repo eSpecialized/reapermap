@@ -64,17 +64,20 @@ def is_link_name(name: str) -> bool:
 
 # Not memoized: adding or removing a project.godot must be seen by a
 # long-running (MCP) process on its next scan.
-def _project_root_for_dir(dirpath: str) -> Optional[str]:
+def _project_root_for_dir(dirpath: str, boundary: Optional[Path] = None) -> Optional[str]:
     current = Path(dirpath)
     for candidate in (current, *current.parents):
-        if (candidate / PROJECT_FILE).is_file():
+        if boundary is not None and not candidate.is_relative_to(boundary):
+            break
+        marker = candidate / PROJECT_FILE
+        if marker.is_file() and (boundary is None or not marker.is_symlink()):
             return str(candidate)
     return None
 
 
-def find_project_root(fname: str) -> Optional[str]:
+def find_project_root(fname: str, boundary: Optional[Path] = None) -> Optional[str]:
     """Return the nearest ancestor directory holding ``project.godot``."""
-    return _project_root_for_dir(str(Path(fname).resolve().parent))
+    return _project_root_for_dir(str(Path(fname).resolve().parent), boundary)
 
 
 def res_path(fname: str, project_root: str) -> Optional[str]:
@@ -126,11 +129,11 @@ def autoloads(project_root: str) -> Dict[str, str]:
     return _parse_autoloads(project_file, mtime)
 
 
-def extract_tags(fname: str, code: str) -> List[GodotTag]:
+def extract_tags(fname: str, code: str, boundary: Optional[Path] = None) -> List[GodotTag]:
     """Extract Godot link tags for one file (empty outside Godot projects)."""
     if not is_godot_file(fname):
         return []
-    root = find_project_root(fname)
+    root = find_project_root(fname, boundary)
     if root is None:
         return []
 

@@ -96,6 +96,17 @@ MAX_FILE_BYTES = 1_000_000
 TAGS_CACHE_PREFIX = ".repomap.tags.cache."
 
 
+def find_checkout(start: str) -> Optional[Path]:
+    """Find the nearest Git checkout, including worktrees and submodules."""
+    directory = Path(start).resolve()
+    if directory.is_dir():
+        for candidate in (directory, *directory.parents):
+            marker = candidate / ".git"
+            if marker.is_dir() or marker.is_file():
+                return candidate
+    return None
+
+
 def is_secret_file(name: str) -> bool:
     """Return True if ``name`` (a basename) looks like a secret file."""
     if name in SECRET_ALLOWLIST:
@@ -204,7 +215,9 @@ def _collect_gitignore_patterns(root: Path) -> List[str]:
             and not (d.startswith(".") and d not in {".github"})
         ]
         if ".gitignore" in filenames:
-            gitignore_files.append(Path(dirpath) / ".gitignore")
+            gitignore = Path(dirpath) / ".gitignore"
+            if not gitignore.is_symlink() and gitignore.is_file():
+                gitignore_files.append(gitignore)
 
     for gi_path in gitignore_files:
         try:
@@ -416,6 +429,8 @@ def find_src_files(
             if fname.endswith(SKIP_FILE_SUFFIXES):
                 continue
             abs_path = os.path.join(current, fname)
+            if os.path.islink(abs_path) or not os.path.isfile(abs_path):
+                continue
             rel_path = os.path.relpath(abs_path, root)
             rel_norm = rel_path.replace(os.sep, "/")
 

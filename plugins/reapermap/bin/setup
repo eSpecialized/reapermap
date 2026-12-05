@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -gt 1 ]; then
+    printf 'Usage: %s [privrepomap wheel path]\n' "$0" >&2
+    exit 2
+fi
+
+plugin_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+runtime=${REAPERMAP_RUNTIME:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/reapermap/venv"}
+python=${REAPERMAP_PYTHON:-python3}
+if ! "$python" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    printf 'Install Python 3.11 or newer, then rerun Reapermap setup.\n' >&2
+    exit 1
+fi
+
+version=$("$python" -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])'     "$plugin_dir/plugin.json")
+wheel=${1:-"https://github.com/eSpecialized/reapermap/releases/download/v$version/privrepomap-$version-py3-none-any.whl"}
+
+"$python" -I -m venv "$runtime"
+"$runtime/bin/python" -I -m pip install "$wheel"
+"$runtime/bin/python" -I -c 'from importlib.metadata import version; import sys; sys.exit(version("privrepomap") != sys.argv[1])' "$version" ||
+    { printf 'Reapermap requires a privrepomap %s wheel.\n' "$version" >&2; exit 1; }
+"$runtime/bin/privrepomap-fetch-grammars" gdscript swift c cpp python javascript
+printf 'Reapermap is ready. In your Git checkout, run "%s/bin/reapermap" bind before using MCP.\n' "$plugin_dir"

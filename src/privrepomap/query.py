@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
+from .grammars import missing_grammar_message
 from .index import Index, find_root
 from .langs import (BRIDGE_DEF_KINDS, BRIDGE_REF_KINDS, family, is_link_name,
                     resolvable_families, resolves)
@@ -510,9 +511,6 @@ def cmd_index(ix: Index, args) -> int:
         _out(f"{s['root']}: {s['files']} files ({langs}), {s['symbols']} symbols, "
              f"{s['refs']} refs  [{ix.last_refresh.get('parsed', 0)} parsed in "
              f"{ix.last_refresh.get('ms', 0)} ms]")
-        if s["missing_grammar_files"]:
-            _err("some files need a grammar: run privrepomap-fetch-grammars <lang> "
-                 f"(e.g. {s['missing_grammar_files'][0]})")
     return 0
 
 
@@ -632,6 +630,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             if empty:
                 _err(f"building index for {root} (first run)...")
             ix.refresh()
+        for lang in ix.missing_grammars():
+            _err(missing_grammar_message(lang))
         rc = HANDLERS[args.cmd](ix, args)
     except BrokenPipeError:
         rc = 0

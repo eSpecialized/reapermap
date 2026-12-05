@@ -85,7 +85,7 @@ file to read first.
    (`MAX_FILE_BYTES`), and binary sniffing. `read_text()` is the single choke point for
    reading file content and re-enforces the secret/size guards.
 2. **`scm.py`** — maps a language name to its bundled tree-sitter tags query (`.scm`)
-   file under `queries/`. Queries live in two collections (`tree-sitter-language-pack`,
+   file under `src/privrepomap/queries/`. Queries live in two collections (`tree-sitter-language-pack`,
    then `tree-sitter-languages`); the env var `PRIVREPOMAP_QUERIES` overrides the
    location. To support a new language you add its entry to `SCM_FILES` **and** ship the
    `.scm` file. Then install its grammar locally with `privrepomap-fetch-grammars <lang>`.

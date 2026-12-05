@@ -1,6 +1,6 @@
 # Python: what privrepomap supports
 
-Grammar: `tree-sitter-python`. Query: `queries/tree-sitter-language-pack/python-tags.scm`.
+Grammar: `tree-sitter-python`. Query: `src/privrepomap/queries/tree-sitter-language-pack/python-tags.scm`.
 
 Every row marked ✅ is verified by `tests/test_supports.py` against the fixture in
 `tests/fixtures/languages/python/`. The test parses this table and checks that the extractor emits the

@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "^startup$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${PLUGIN_ROOT}/bin/reapermap\" session-start",
+            "timeout": 5,
+            "statusMessage": "Loading the Reapermap repository map"
+          }
+        ]
+      }
+    ]
+  }
+}

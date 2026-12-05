@@ -9,7 +9,7 @@ The heavy map engine is imported lazily so the index CLI starts fast.
 """
 
 __all__ = ["RepoMap", "Tag", "FileReport"]
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 
 def __getattr__(name):

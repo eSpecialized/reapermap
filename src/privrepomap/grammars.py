@@ -24,6 +24,11 @@ class GrammarNotInstalled(RuntimeError):
     """Raised when a grammar is not in the local cache (we never download)."""
 
 
+def missing_grammar_message(lang: str) -> str:
+    return (f"tree-sitter grammar '{lang}' is not installed locally; "
+            f"run `privrepomap-fetch-grammars {lang}` once (needs network)")
+
+
 def _pack():
     try:
         import tree_sitter_language_pack as tslp
@@ -55,10 +60,7 @@ def load_language(lang: str) -> Any:
     try:
         return cache_only(lang)
     except Exception as err:
-        raise GrammarNotInstalled(
-            f"tree-sitter grammar '{lang}' is not installed locally; "
-            f"run `privrepomap-fetch-grammars {lang}` once (needs network)"
-        ) from err
+        raise GrammarNotInstalled(missing_grammar_message(lang)) from err
 
 
 def _pack_major_version() -> int:
