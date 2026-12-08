@@ -34,3 +34,5 @@ env/
 # OS / editor
 .DS_Store
 .ai/*
+3DModelsWork
+!.ai/current-task.md
