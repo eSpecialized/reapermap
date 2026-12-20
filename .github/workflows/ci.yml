@@ -102,9 +102,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
-    env:
-      TREE_SITTER_LANGUAGE_PACK_CACHE_DIR: ${{ runner.temp }}/grammars
     steps:
+      # The runner context is not available in job-level env, so set it here.
+      - name: Point the grammar cache outside the checkout
+        run: echo "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=$RUNNER_TEMP/grammars" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -138,9 +139,10 @@ jobs:
   uv-tool:
     name: Install with uv tool and query offline
     runs-on: ubuntu-latest
-    env:
-      TREE_SITTER_LANGUAGE_PACK_CACHE_DIR: ${{ runner.temp }}/grammars
     steps:
+      # The runner context is not available in job-level env, so set it here.
+      - name: Point the grammar cache outside the checkout
+        run: echo "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=$RUNNER_TEMP/grammars" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Install from the checkout and run one-time setup
