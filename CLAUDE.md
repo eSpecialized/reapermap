@@ -78,7 +78,10 @@ Concrete consequences to preserve:
   ~4 chars/token, or a Pygments-lexer count). `tiktoken` downloads its vocab on first
   use, so it is intentionally excluded from `pyproject.toml`.
 - **Telemetry env vars are set before importing FastMCP** in `server.py`
-  (`FASTMCP_DISABLE_TELEMETRY`, `DO_NOT_TRACK`, `ANONYMIZED_TELEMETRY`). Keep that
+  (`FASTMCP_CHECK_FOR_UPDATES=off`, `FASTMCP_SHOW_SERVER_BANNER=false`,
+  `FASTMCP_TELEMETRY_MODE=off`, `FASTMCP_DISABLE_TELEMETRY`, `DO_NOT_TRACK`,
+  `ANONYMIZED_TELEMETRY`), forced rather than defaulted, and `mcp.run(show_banner=False)`:
+  fastmcp's banner otherwise checks pypi.org for a newer release. Keep that
   ordering — they must be set prior to the `from fastmcp import ...` line.
 - **Secrets are handled at three layers** (defense in depth): `filescan.py` refuses to
   read secret files (`.env`, `*.pem`, `id_rsa*`, `credentials*`, …) even when requested

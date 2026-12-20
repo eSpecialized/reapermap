@@ -18,10 +18,16 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-# Disable FastMCP / framework telemetry before importing it.
-os.environ.setdefault("FASTMCP_DISABLE_TELEMETRY", "1")
-os.environ.setdefault("DO_NOT_TRACK", "1")
-os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+# Disable FastMCP / framework telemetry before importing it. These are forced,
+# not defaults: a user environment must not be able to turn the network back on.
+# FASTMCP_CHECK_FOR_UPDATES: fastmcp's startup banner otherwise asks pypi.org for
+# a newer fastmcp every 12 hours. FASTMCP_TELEMETRY_MODE: no OpenTelemetry spans.
+os.environ["FASTMCP_CHECK_FOR_UPDATES"] = "off"
+os.environ["FASTMCP_SHOW_SERVER_BANNER"] = "false"
+os.environ["FASTMCP_TELEMETRY_MODE"] = "off"
+os.environ["FASTMCP_DISABLE_TELEMETRY"] = "1"
+os.environ["DO_NOT_TRACK"] = "1"
+os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
 from fastmcp import FastMCP, settings
 
@@ -416,7 +422,7 @@ def main() -> None:
                         help="restrict requests to the Git checkout bound by the plugin user")
     args = parser.parse_args()
     _checkout_file = args.checkout_file
-    mcp.run()
+    mcp.run(show_banner=False)  # the banner is what runs fastmcp's PyPI update check
 
 
 if __name__ == "__main__":

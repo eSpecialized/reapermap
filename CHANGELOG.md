@@ -23,6 +23,12 @@ gave identical files, symbols, references and query results (`bench/golden.py`).
   networkx 3.7, mcp 2.4.0, ...).
 
 ### Fixed
+- **Network:** `privrepomap-mcp` let fastmcp's startup banner check pypi.org for a newer
+  fastmcp (cached 12 h). That broke the zero-network invariant, and the offline CI smoke
+  test (which never ran, see below) would have caught it. The server now forces
+  `FASTMCP_CHECK_FOR_UPDATES=off`, `FASTMCP_TELEMETRY_MODE=off` and runs without the banner.
+- CI: the `wheel` and `uv-tool` jobs used `${{ runner.temp }}` in job-level `env`, which
+  GitHub rejects, so every workflow run since v0.3.0 failed before starting.
 - The classic map (`privrepomap <dir>`, MCP `repo_map`) could order files with tied ranks
   differently from run to run (it iterated a set, so the order followed
   `PYTHONHASHSEED`). Files are now visited in sorted order.

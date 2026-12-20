@@ -187,3 +187,38 @@ def test_missing_grammar_is_skipped_not_downloaded(no_network, fixture_repo, mon
     assert any("privrepomap-fetch-grammars python" in w
                for w in mapper.missing_grammars.values())
     assert not warnings
+
+
+def test_fastmcp_update_check_and_telemetry_are_off(monkeypatch):
+    """fastmcp's banner asks pypi.org for a newer release; server.py must disable it."""
+    monkeypatch.setenv("FASTMCP_CHECK_FOR_UPDATES", "stable")
+    import importlib
+
+    import fastmcp
+
+    from privrepomap import server
+
+    importlib.reload(server)
+    settings = type(fastmcp.settings)()  # re-read the environment server.py set
+    assert settings.check_for_updates == "off"
+    assert settings.show_server_banner is False
+    assert settings.telemetry_mode == "off"
+
+    from fastmcp.utilities import version_check
+
+    def _no_fetch(*_a, **_k):
+        raise AssertionError("fastmcp tried to reach PyPI")
+
+    monkeypatch.setattr(version_check, "_fetch_latest_version", _no_fetch)
+    monkeypatch.setattr(fastmcp, "settings", settings)
+    assert version_check.check_for_newer_version() is None
+
+
+def test_server_runs_without_banner(monkeypatch):
+    from privrepomap import server
+
+    seen = {}
+    monkeypatch.setattr(server.mcp, "run", lambda **kw: seen.update(kw))
+    monkeypatch.setattr("sys.argv", ["privrepomap-mcp"])
+    server.main()
+    assert seen == {"show_banner": False}
