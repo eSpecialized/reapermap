@@ -16,6 +16,53 @@ Reproduce with `python bench/run_bench.py run ...` (see the script's docstring).
 - **rg** = `rg -n -w NAME` (respects .gitignore). **grep** = `/usr/bin/grep -rnwI`
   excluding `.git` and `.godot`.
 
+## v0.4.0: tree-sitter-language-pack 1.29 → 2.2 (2026-12-20)
+
+**No regressions in what privrepomap finds.** `bench/golden.py` captured, with v0.3.0 (pack
+1.29.0) and then v0.4.0 (pack 2.2.0), every indexed file, symbol and reference, ~150
+navigation queries per repo (`find`, `refs`, `callers`, `callees`, `context`, `impact`,
+`impls`, `outline`), `privrepomap map`, the classic map and `search_identifiers`, on detached
+worktrees of each repo's `main` (billswordsgame: its active feature branch, as `main` has no
+code). The v0.4.0 capture ran under `sandbox-exec` with outbound network denied. Two v0.3.0
+runs were compared first to confirm the capture is reproducible.
+
+| Repo | Languages | Files | Symbols | Refs | Queries | Result |
+|---|---|---:|---:|---:|---:|---|
+| BalloonPilot3d | gdscript, javascript, python | 18 | 620 | 10567 | 153 | identical |
+| FPS-explorer | gdscript, python, swift | 443 | 7978 | 150762 | 154 | identical |
+| RPG-Explorer | gdscript, python | 155 | 3916 | 74307 | 154 | identical |
+| SeasonGlowAmiga | c, python | 81 | 2344 | 21352 | 150 | identical |
+| SeasonGlowApple | c, cpp, gdscript, python, swift | 303 | 12501 | 109916 | 154 | identical |
+| SeasonGlowC64 | python | 24 | 301 | 3358 | 148 | identical |
+| SeasonGlowGodot | gdscript, python, swift | 141 | 3439 | 59252 | 154 | identical |
+| SudokuGeek2026 | python, swift | 36 | 1722 | 10911 | 154 | identical |
+| VikingDungeons | gdscript, javascript, python | 109 | 2950 | 62477 | 154 | identical |
+| bCandied2026 | python, swift | 91 | 2177 | 13788 | 154 | classic map: tied files now in sorted order (same content) |
+| bCandiedGodot | gdscript | 95 | 1892 | 24367 | 154 | identical |
+| billswordsgame | gdscript, javascript, python | 212 | 3273 | 43952 | 154 | identical |
+| billygoatjump | gdscript, javascript | 75 | 1456 | 16642 | 154 | identical |
+| macfileusage | swift | 12 | 313 | 1862 | 154 | identical |
+| malamute | gdscript, python, swift | 126 | 2346 | 25682 | 154 | identical |
+| norasprojects | javascript | 38 | 908 | 10158 | 144 | identical |
+| reapermap | c, cpp, gdscript, javascript, python, swift | 65 | 759 | 4565 | 153 | identical |
+
+The one difference is a v0.3.0 bug, not a regression: the classic map visited files in set
+order, so files with tied ranks swapped places depending on `PYTHONHASHSEED` (v0.3.0 gave two
+different maps for bCandied2026). v0.4.0 sorts them.
+
+Latency, fresh process per call, Python 3.13 for both, warm index, best median of 3
+interleaved rounds (ms; 6 names × 5 runs per command, `map` = `privrepomap map` at 4096
+tokens): unchanged within noise.
+
+| Repo | find 0.3 → 0.4 | refs 0.3 → 0.4 | callers 0.3 → 0.4 | map 0.3 → 0.4 |
+|---|---:|---:|---:|---:|
+| FPS-explorer | 40 → 39 | 42 → 42 | 42 → 42 | 1240 → 1238 |
+| RPG-Explorer | 38 → 38 | 40 → 40 | 39 → 39 | 511 → 513 |
+| SeasonGlowApple | 40 → 40 | 40 → 43 | 37 → 41 | 1507 → 1503 |
+| billswordsgame | 38 → 38 | 39 → 40 | 39 → 39 | 374 → 381 |
+| bCandied2026 | 41 → 41 | 42 → 41 | 42 → 41 | 342 → 344 |
+
+
 ## Search latency (p50 / p95 ms)
 
 | Repo | Content | rg | grep | before: search | after: find | after: refs | after: callers | speed-up vs before |

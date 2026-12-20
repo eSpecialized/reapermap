@@ -85,10 +85,14 @@ def check(out: Callable[[str], None] = print) -> int:
     installed = set(installed_languages())
     missing = [lang for lang in VERIFIED_LANGUAGES if lang not in installed]
     out(f"  grammars installed: {', '.join(sorted(installed)) or '(none)'}")
+    cache = _cache_dir()
     if missing:
         out(f"  grammars missing (verified set): {', '.join(missing)}; "
             f"run `privrepomap setup {' '.join(missing)}`")
-    cache = _cache_dir()
+        stale = _other_pack_caches(cache)
+        if stale:
+            out(f"  grammars from other language-pack versions ({', '.join(stale)}) are not "
+                f"used by this one; `privrepomap setup` fetches them for it")
     if cache:
         out(f"  grammar cache: {cache}")
     for host in ("claude", "codex"):
@@ -96,15 +100,26 @@ def check(out: Callable[[str], None] = print) -> int:
     return 0 if installed else 1
 
 
-def _cache_dir() -> Optional[str]:
-    try:
-        from .grammars import _pack
+def _other_pack_caches(cache: Optional[str]) -> List[str]:
+    """Version dirs beside this pack's cache that hold grammars (e.g. after an upgrade)."""
+    if not cache:
+        return []
+    here = Path(cache)
+    ver_dir = here.parent if here.name == "libs" else here
+    def has_grammars(d: Path) -> bool:
+        return any(f.suffix in (".so", ".dylib", ".dll") for f in d.rglob("*"))
 
-        tslp = _pack()
-        fn = getattr(tslp, "cache_dir", None) if tslp else None
-        return str(fn()) if fn else None
-    except Exception:
-        return None
+    try:
+        return sorted(d.name for d in ver_dir.parent.iterdir()
+                      if d.is_dir() and d != ver_dir and has_grammars(d))
+    except OSError:
+        return []
+
+
+def _cache_dir() -> Optional[str]:
+    from .grammars import cache_dir
+
+    return cache_dir()
 
 
 def register_hosts(hosts: Sequence[str], dry_run: bool,

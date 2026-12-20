@@ -22,7 +22,7 @@ from .grammars import GrammarNotInstalled, load_language
 from .scm import get_scm_fname
 
 # Bump when extraction output changes; stale index rows are then rebuilt.
-EXTRACTOR_VERSION = 9
+EXTRACTOR_VERSION = 10
 
 
 class Sym(NamedTuple):
@@ -49,7 +49,7 @@ def lang_for(path: str, code: Optional[str] = None) -> Optional[str]:
 
 def indexable_suffixes() -> Tuple[str, ...]:
     """File suffixes whose language has a bundled tags query (+ Godot scenes)."""
-    from grep_ast.parsers import PARSERS
+    from ._grep_ast import PARSERS
 
     sufs = {ext.lower() for ext, lang in PARSERS.items() if get_scm_fname(lang)}
     sufs |= {ext for ext, lang in langs.EXT_LANGS.items() if get_scm_fname(lang)}

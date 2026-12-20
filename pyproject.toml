@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "privrepomap"
-version = "0.3.0"
+version = "0.4.0"
 description = "Private, offline, structural repository mapper (tree-sitter + PageRank). No network, no telemetry."
 readme = "README.md"
 authors = [{ name = "William R Thompson" }]
@@ -25,14 +25,15 @@ license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = [
-    "fastmcp>=2.11.3",
-    "grep-ast>=0.3.0",
+    "fastmcp>=4.2",
+    # Pinned: _grep_ast.py shims its tree-sitter-language-pack import for 2.x.
+    "grep-ast==0.9.0",
     "networkx>=3.0",
     "pathspec>=0.12.0",
     "pygments>=2.14.0",
-    "tree-sitter>=0.20.0",
-    # >= 1.29 for get_language_cache_only (older 1.x packs download on first use).
-    "tree-sitter-language-pack>=1.29.0",
+    "tree-sitter>=0.25",
+    # 2.x: Pack.language_cache_only (earlier packs download on first use).
+    "tree-sitter-language-pack>=2.2.0,<3",
 ]
 # NOTE: tiktoken is intentionally excluded. Token counting is done offline.
 

@@ -48,9 +48,12 @@ def _spy_download_paths(monkeypatch):
     Recording (rather than raising) matters: the renderer catches exceptions
     and falls back to plain text, which would hide a raised blocker.
     """
-    import grep_ast.grep_ast as ga
-    import grep_ast.tsl as gtsl
     import tree_sitter_language_pack as tslp
+
+    from privrepomap import grammars
+    from privrepomap._grep_ast import ga  # installs the 2.x shim first
+
+    import grep_ast.tsl as gtsl
 
     calls = []
 
@@ -63,6 +66,20 @@ def _spy_download_paths(monkeypatch):
     for mod, attr in ((tslp, "get_language"), (tslp, "get_parser"), (tslp, "download"),
                       (gtsl, "get_language"), (gtsl, "get_parser"), (ga, "get_parser")):
         monkeypatch.setattr(mod, attr, _spy(f"{mod.__name__}.{attr}"), raising=False)
+
+    # Pack 2.x: language() / download() / parser() may download; only
+    # language_cache_only() is allowed.
+    real = grammars._pack()
+
+    class _SpyPack:
+        def language_cache_only(self, name):
+            return real.language_cache_only(name)
+
+        def __getattr__(self, name):
+            return _spy(f"Pack.{name}")
+
+    spy = _SpyPack()
+    monkeypatch.setattr(grammars, "_pack", lambda: spy)
     return calls
 
 
@@ -87,24 +104,44 @@ def test_grammars_load_cache_only(no_network, fixture_repo, monkeypatch):
     assert "   1: " not in map_content
 
 
-def test_old_pack_without_cache_only_api_is_refused(monkeypatch):
-    """A 1.x pack lacking get_language_cache_only downloads on use: refuse it."""
+def test_old_pack_without_pack_type_is_refused(monkeypatch):
+    """A pre-2.x pack (no ``Pack``) downloads on use: refuse it."""
+    import threading
+
     import tree_sitter_language_pack as tslp
 
     from privrepomap import grammars
 
-    calls = _spy_download_paths(monkeypatch)
-    monkeypatch.delattr(tslp, "get_language_cache_only")
-    monkeypatch.setattr(grammars, "_pack_major_version", lambda: 1)
-    with pytest.raises(grammars.GrammarNotInstalled):
+    called = []
+    for attr in ("get_language", "get_parser", "download"):
+        monkeypatch.setattr(tslp, attr, lambda *a, _n=attr, **k: called.append(_n),
+                            raising=False)
+    monkeypatch.setattr(grammars, "_LOCAL", threading.local())
+    monkeypatch.delattr(tslp, "Pack")
+    with pytest.raises(grammars.GrammarNotInstalled, match="too old"):
         grammars.load_language("python")
-    assert calls == []
+    assert called == []
+
+
+def test_grep_ast_shim_is_offline():
+    """grep_ast imports on pack 2.x, and its loaders are the cache-only ones."""
+    import tree_sitter_language_pack as tslp
+
+    from privrepomap import _grep_ast, grammars
+
+    import grep_ast.tsl as gtsl
+
+    assert tslp.get_language is grammars.load_language
+    assert gtsl.get_language is grammars.load_language
+    assert gtsl.get_parser is tslp.get_parser
+    assert _grep_ast.TreeContext is not None
 
 
 def test_grammar_installed_after_scan_is_picked_up(no_network, fixture_repo, monkeypatch):
     """A scan before installing a grammar must not poison the tags cache."""
     import tree_sitter_language_pack as tslp
 
+    from privrepomap import grammars
     from privrepomap import repomap as rm
 
     quiet = {"info": lambda *a: None, "warning": lambda *a: None, "error": lambda *a: None}
@@ -114,7 +151,7 @@ def test_grammar_installed_after_scan_is_picked_up(no_network, fixture_repo, mon
         raise tslp.CacheMissError(name)
 
     with monkeypatch.context() as m:
-        m.setattr(tslp, "get_language_cache_only", _miss)
+        m.setattr(grammars, "_language_cache_only", _miss)
         m.setattr(rm, "_PARSER_QUERY_CACHE", {})
         running = RepoMap(root=str(fixture_repo), file_reader_func=read_text,
                           output_handler_funcs=quiet)
@@ -131,12 +168,13 @@ def test_grammar_installed_after_scan_is_picked_up(no_network, fixture_repo, mon
 def test_missing_grammar_is_skipped_not_downloaded(no_network, fixture_repo, monkeypatch):
     import tree_sitter_language_pack as tslp
 
+    from privrepomap import grammars
     from privrepomap import repomap as rm
 
     def _miss(name):
         raise tslp.CacheMissError(name)
 
-    monkeypatch.setattr(tslp, "get_language_cache_only", _miss)
+    monkeypatch.setattr(grammars, "_language_cache_only", _miss)
     monkeypatch.setattr(rm, "_PARSER_QUERY_CACHE", {})
     warnings = []
     mapper = RepoMap(map_tokens=2048, root=str(fixture_repo), file_reader_func=read_text,

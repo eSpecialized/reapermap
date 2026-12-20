@@ -125,3 +125,18 @@ def test_resolve_script_falls_back_to_interpreter_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "executable", str(venv_bin / "python"))
     assert setupcmd.resolve_script("privrepomap-mcp") == str(venv_bin / "privrepomap-mcp")
     assert setupcmd.resolve_script("nope") is None
+
+
+def test_check_points_at_grammars_from_an_older_pack(tmp_path, monkeypatch):
+    from privrepomap import grammars, setupcmd
+
+    old = tmp_path / "v1.29.0" / "libs"
+    old.mkdir(parents=True)
+    (old / "libtree_sitter_python.dylib").write_bytes(b"")
+    new = tmp_path / "v2.2.0" / "libs"
+    new.mkdir(parents=True)
+    monkeypatch.setattr(grammars, "installed_languages", lambda: [])
+    monkeypatch.setattr(setupcmd, "_cache_dir", lambda: str(new))
+    lines = []
+    setupcmd.check(out=lines.append)
+    assert any("v1.29.0" in line and "privrepomap setup" in line for line in lines)

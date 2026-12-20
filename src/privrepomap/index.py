@@ -91,9 +91,11 @@ def _queries_fingerprint() -> str:
 def _grammar_cache_stamp() -> Optional[str]:
     """Identity of the local grammar cache (changes when a grammar is installed)."""
     try:
-        import tree_sitter_language_pack as tslp
+        from .grammars import cache_dir
 
-        d = str(tslp.cache_dir())
+        d = cache_dir()
+        if d is None:
+            return None
         names = sorted(os.listdir(d)) if os.path.isdir(d) else []
         return f"{d}|{os.stat(d).st_mtime_ns if names else 0}|{len(names)}"
     except Exception:

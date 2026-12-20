@@ -4,6 +4,33 @@ All notable changes to privrepomap. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-20
+
+Moves to tree-sitter-language-pack 2.x. What privrepomap finds is unchanged: a golden
+before/after capture over 17 local repos (Python, Swift, JavaScript, GDScript, C, C++)
+gave identical files, symbols, references and query results (`bench/golden.py`).
+
+### Changed
+- Requires `tree-sitter-language-pack>=2.2,<3`. Grammars load through a per-thread
+  `Pack.language_cache_only` (the pack's `Pack` cannot cross threads); packs without
+  `Pack` are refused rather than allowed to download.
+- The grammar cache is versioned per pack release, so run `privrepomap setup` once after
+  upgrading. `privrepomap setup --check` now says when grammars exist only for another
+  pack version.
+- `grep-ast` is pinned to 0.9.0 and imported through `privrepomap._grep_ast`, which gives
+  it the cache-only `get_parser`/`get_language` that pack 2.x no longer exports.
+- Floors raised: `fastmcp>=4.2`, `tree-sitter>=0.25`. Lock refreshed (fastmcp 4.2.10,
+  networkx 3.7, mcp 2.4.0, ...).
+
+### Fixed
+- The classic map (`privrepomap <dir>`, MCP `repo_map`) could order files with tied ranks
+  differently from run to run (it iterated a set, so the order followed
+  `PYTHONHASHSEED`). Files are now visited in sorted order.
+
+### Added
+- `bench/golden.py`: capture the full index, navigation queries, both maps and
+  `search_identifiers` for a set of repos with a given install, and diff two captures.
+
 ## [0.3.0] - 2026-12-05
 
 Installable without a hand-made virtual environment.
