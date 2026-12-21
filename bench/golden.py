@@ -33,6 +33,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
@@ -59,13 +60,19 @@ def _call(fn, argv):
 
 
 def _dump_db(db: Path) -> dict:
+    """The whole index as sorted rows; source text (signatures, ref lines) redacted."""
+    from privrepomap.redact import redact
+
+    def red(v):
+        return redact(v) if isinstance(v, str) else v
+
     con = sqlite3.connect(str(db))
     files = [list(r[:4]) + [round(r[4] or 0.0, 6)] for r in con.execute(
         "SELECT path, lang, godot_root, complete, rank FROM files ORDER BY path")]
-    syms = sorted(list(r) for r in con.execute(
+    syms = sorted([*r[:6], red(r[6])] for r in con.execute(
         "SELECT f.path, s.name, s.kind, s.line, s.end_line, s.container, s.signature "
         "FROM symbols s JOIN files f ON f.id = s.file_id"))
-    refs = sorted(list(r) for r in con.execute(
+    refs = sorted([*r[:5], red(r[5])] for r in con.execute(
         "SELECT f.path, r.name, r.kind, r.line, r.scope, r.text "
         "FROM refs r JOIN files f ON f.id = r.file_id"))
     con.close()
@@ -182,6 +189,7 @@ def cmd_worktrees(a) -> int:
 def cmd_capture(a) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    failed = []
     for name in a.repos:
         root = Path(a.corpus) / name
         picks = str(Path(a.picks) / f"{name}.json") if a.picks else None
@@ -190,18 +198,23 @@ def cmd_capture(a) -> int:
         p = subprocess.run(argv, capture_output=True, text=True)
         if p.returncode != 0:
             print(f"{name}: FAILED\n{p.stderr[-2000:]}")
+            failed.append(name)
             continue
         (out / f"{name}.json").write_text(p.stdout)
         d = json.loads(p.stdout)
         print(f"{name}: {len(d['db']['files'])} files, {len(d['db']['symbols'])} symbols, "
               f"{len(d['db']['refs'])} refs, {len(d['queries'])} queries "
               f"[{time.perf_counter() - t:.1f}s]")
+    if failed:
+        print(f"capture FAILED for: {', '.join(failed)}", file=sys.stderr)
+        return 1
     return 0
 
 
 def _diff_list(a: list, b: list, key=lambda r: tuple(map(str, r))):
-    sa, sb = {key(r) for r in a}, {key(r) for r in b}
-    return sorted(sa - sb), sorted(sb - sa)
+    """Rows lost and gained, counting duplicates (two identical refs on one line)."""
+    ca, cb = Counter(key(r) for r in a), Counter(key(r) for r in b)
+    return sorted((ca - cb).elements()), sorted((cb - ca).elements())
 
 
 def cmd_diff(a) -> int:
@@ -209,7 +222,15 @@ def cmd_diff(a) -> int:
     report = ["# Golden diff", "", f"before: `{before}`  after: `{after}`", ""]
     total = 0
     vb = va = {}
-    for fb in sorted(before.glob("*.json")):
+    names_b = {f.stem for f in before.glob("*.json")}
+    names_a = {f.stem for f in after.glob("*.json")}
+    if not names_b:
+        print(f"no captures in {before}", file=sys.stderr)
+        return 2
+    for name in sorted(names_a - names_b):
+        report.append(f"## {name}: MISSING before")
+        total += 1
+    for fb in sorted(before / f"{n}.json" for n in names_b):
         fa = after / fb.name
         name = fb.stem
         if not fa.exists():
@@ -234,7 +255,8 @@ def cmd_diff(a) -> int:
         if drift > 1e-6:
             lines.append(f"- **file ranks**: max drift {drift:.6f}")
         for sect in ("queries", "search"):
-            changed = [k for k in b[sect] if b[sect].get(k) != c[sect].get(k)]
+            keys = sorted(b[sect].keys() | c[sect].keys())
+            changed = [k for k in keys if b[sect].get(k) != c[sect].get(k)]
             if changed:
                 lines.append(f"- **{sect}**: {len(changed)}/{len(b[sect])} differ: "
                              + ", ".join(f"`{k}`" for k in changed[: a.show]))

@@ -28,6 +28,8 @@ os.environ["FASTMCP_TELEMETRY_MODE"] = "off"
 os.environ["FASTMCP_DISABLE_TELEMETRY"] = "1"
 os.environ["DO_NOT_TRACK"] = "1"
 os.environ["ANONYMIZED_TELEMETRY"] = "False"
+# fastmcp reads a .env from the cwd, which may be the repo being mapped.
+os.environ["FASTMCP_ENV_FILE"] = os.devnull
 
 from fastmcp import FastMCP, settings
 
@@ -37,6 +39,13 @@ from .langs import LINK_PREFIXES, is_link_name
 from .redact import redact
 from .repomap import RepoMap
 from .tokenizer import count_tokens
+
+# A host may have imported fastmcp before this module, so its settings object
+# already read the environment: switch the live object off too. fastmcp reads
+# these at call time.
+settings.check_for_updates = "off"
+settings.show_server_banner = False
+settings.telemetry_mode = "off"
 
 # Multiplier applied to a match's rank when it lives in a test file, so that
 # canonical (non-test) definitions win for architectural identifier searches.

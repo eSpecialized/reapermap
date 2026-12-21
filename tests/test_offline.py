@@ -222,3 +222,45 @@ def test_server_runs_without_banner(monkeypatch):
     monkeypatch.setattr("sys.argv", ["privrepomap-mcp"])
     server.main()
     assert seen == {"show_banner": False}
+
+
+def _fresh_fastmcp_settings(tmp_path, first: str) -> dict:
+    """Import ``first`` then privrepomap.server in a new process with hostile env and .env."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    (tmp_path / ".env").write_text("FASTMCP_LOG_LEVEL=DEBUG\n", encoding="utf-8")
+    env = {**os.environ, "FASTMCP_CHECK_FOR_UPDATES": "stable",
+           "FASTMCP_SHOW_SERVER_BANNER": "true", "FASTMCP_TELEMETRY_MODE": "native"}
+    env.pop("FASTMCP_ENV_FILE", None)
+    code = (f"import {first}\nimport privrepomap.server\nimport fastmcp, json\n"
+            "s = fastmcp.settings\n"
+            "print(json.dumps([s.check_for_updates, s.show_server_banner, s.telemetry_mode,"
+            " s.log_level]))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env,
+                         capture_output=True, text=True, check=True).stdout
+    return dict(zip(("updates", "banner", "telemetry", "log_level"), json.loads(out)))
+
+
+@pytest.mark.parametrize("first", ["privrepomap.server", "fastmcp"])
+def test_fastmcp_singleton_is_off_whatever_the_import_order(tmp_path, first):
+    s = _fresh_fastmcp_settings(tmp_path, first)
+    assert (s["updates"], s["banner"], s["telemetry"]) == ("off", False, "off")
+
+
+def test_fastmcp_ignores_dotenv_in_mapped_repo(tmp_path):
+    assert _fresh_fastmcp_settings(tmp_path, "privrepomap.server")["log_level"] != "DEBUG"
+
+
+def test_only_the_shim_imports_grep_ast():
+    """grep_ast must be imported through _grep_ast.py, which makes it cache-only first."""
+    import re
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src" / "privrepomap"
+    pat = re.compile(r"^\s*(import grep_ast|from grep_ast\b)", re.M)
+    offenders = [p.name for p in src.rglob("*.py")
+                 if p.name != "_grep_ast.py" and pat.search(p.read_text(encoding="utf-8"))]
+    assert offenders == []

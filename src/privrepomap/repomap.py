@@ -141,11 +141,12 @@ _TREE_CONTEXT_LOCK = threading.Lock()
 def _cache_only_tree_context(rel_fname: str, code: str) -> TreeContext:
     """Build a ``TreeContext`` whose parser comes from the cache-only loader.
 
-    ``TreeContext.__init__`` calls grep_ast's ``get_parser``, which on
-    tree-sitter-language-pack 1.x may download a grammar. Substitute a parser
-    built from ``load_language()`` for the duration of the constructor so
-    the network-capable loader is never reached. Raises
-    ``GrammarNotInstalled`` when the grammar is not on disk.
+    ``TreeContext.__init__`` calls grep_ast's ``get_parser`` with the language
+    grep_ast guesses from the suffix. Substitute a parser for the language
+    ``langs.detect_lang`` found (a C++ ``.h`` header gets the C++ grammar, not
+    grep_ast's C) for the duration of the constructor. The parser comes from
+    the cache-only ``load_language()``; raises ``GrammarNotInstalled`` when the
+    grammar is not on disk.
     """
     from ._grep_ast import filename_to_lang, ga
     from tree_sitter import Parser
@@ -426,10 +427,15 @@ class RepoMap:
         if parser is None or query is None:
             return [], True
 
+        from .extract import _PARSE_LOCK
+
         tags: List[Tag] = []
         try:
-            tree = parser.parse(bytes(code, "utf-8"))
-            captures = QueryCursor(query).captures(tree.root_node)
+            # The cached Parser is shared by every thread (MCP tools run maps
+            # in worker threads); tree-sitter parsers are not thread-safe.
+            with _PARSE_LOCK:
+                tree = parser.parse(bytes(code, "utf-8"))
+                captures = QueryCursor(query).captures(tree.root_node)
 
             for capture_name, nodes in captures.items():
                 if "name.definition" in capture_name:

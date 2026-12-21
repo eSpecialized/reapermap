@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "reapermap"
 SH = shutil.which("sh") or "/bin/sh"
@@ -94,3 +96,30 @@ def test_mismatched_checkout_version_is_not_used(tmp_path):
     res = subprocess.run([SH, str(plugin / "bin" / "setup")], env=env,
                          capture_output=True, text=True, timeout=30)
     assert res.returncode == 1 and "pass a wheel path" in res.stderr
+
+
+
+@pytest.mark.parametrize("uname_s,uname_m,glibc,ok", [
+    ("Darwin", "x86_64", "", False),          # no Intel-Mac wheel for the 2.2 pack
+    ("Linux", "x86_64", "glibc 2.35", False),  # Ubuntu 22.04
+    ("Linux", "aarch64", "", False),           # musl: no glibc at all
+    ("Linux", "x86_64", "glibc 2.39", True),   # Ubuntu 24.04
+    ("Darwin", "arm64", "", True),
+])
+def test_setup_refuses_platforms_without_a_pack_wheel(tmp_path, uname_s, uname_m, glibc, ok):
+    plugin = _layout(tmp_path, with_checkout=True)
+    log = tmp_path / "log.txt"
+    uv = _fake_uv(tmp_path, log)
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    _stub(fake / "uname", f'[ "$1" = -m ] && echo {uname_m} || echo {uname_s}\n')
+    _stub(fake / "getconf", f'[ -n "{glibc}" ] && echo "{glibc}" || exit 1\n')
+    env = {"PATH": f"{fake}:{os.environ['PATH']}", "HOME": str(tmp_path),
+           "REAPERMAP_UV": str(uv), "REAPERMAP_RUNTIME": str(tmp_path / "rt")}
+    res = subprocess.run([SH, str(plugin / "bin" / "setup")], env=env,
+                         capture_output=True, text=True, timeout=30)
+    if ok:
+        assert res.returncode == 0, res.stderr
+    else:
+        assert res.returncode == 1 and "no wheel for" in res.stderr
+        assert not log.exists()  # refused before creating or installing anything

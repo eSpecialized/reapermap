@@ -43,6 +43,27 @@ if [ -z "$uv" ] && ! "$python" -I -c 'import sys; sys.exit(sys.version_info < (3
     exit 1
 fi
 
+# tree-sitter-language-pack 2.2 ships wheels only for Apple-silicon macOS, Linux with
+# glibc 2.38+ and Windows; the locked install is binary-only, so say why up front.
+unsupported() {
+    printf 'Reapermap needs tree-sitter-language-pack 2.2, which has no wheel for %s.\n' "$1" >&2
+    printf 'Supported: macOS on Apple silicon, Linux with glibc 2.38+ (x86_64/arm64), Windows.\n' >&2
+    exit 1
+}
+case "$(uname -s)-$(uname -m)" in
+    Darwin-x86_64) unsupported 'Intel Macs' ;;
+    Linux-*)
+        glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+        if [ -z "$glibc" ]; then
+            unsupported 'Linux without glibc (e.g. musl)'
+        fi
+        major=${glibc% *} minor=${glibc#* }
+        if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 38 ]; }; then
+            unsupported "glibc $major.$minor (2.38+ needed)"
+        fi
+        ;;
+esac
+
 # Choose the package source.
 if [ "$#" -eq 1 ]; then
     source_kind=wheel
