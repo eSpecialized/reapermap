@@ -50,10 +50,23 @@ unsupported() {
     printf 'Supported: macOS on Apple silicon, Linux with glibc 2.38+ (x86_64/arm64), Windows.\n' >&2
     exit 1
 }
-case "$(uname -s)-$(uname -m)" in
-    Darwin-x86_64) unsupported 'Intel Macs' ;;
-    Linux-*)
+case "$(uname -s)" in
+    Darwin)
+        # Under Rosetta uname -m says x86_64 on an Apple-silicon Mac, which is fine.
+        if [ "$(uname -m)" != arm64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ]; then
+            unsupported 'Intel Macs'
+        fi
+        macos=$(sw_vers -productVersion 2>/dev/null || echo 0)
+        if [ "${macos%%.*}" -lt 15 ] 2>/dev/null; then
+            unsupported "macOS $macos (macOS 15+ needed)"
+        fi
+        ;;
+    Linux)
         glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+        if [ -z "$glibc" ]; then   # no getconf (slim images): ask ldd
+            glibc=$(ldd --version 2>&1 | sed -n '1s/.* \([0-9][0-9]*\)\.\([0-9][0-9]*\)$/\1 \2/p')
+            if ldd --version 2>&1 | grep -qi musl; then glibc=; fi
+        fi
         if [ -z "$glibc" ]; then
             unsupported 'Linux without glibc (e.g. musl)'
         fi

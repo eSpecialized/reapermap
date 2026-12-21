@@ -67,12 +67,12 @@ def _dump_db(db: Path) -> dict:
         return redact(v) if isinstance(v, str) else v
 
     con = sqlite3.connect(str(db))
-    files = [list(r[:4]) + [round(r[4] or 0.0, 6)] for r in con.execute(
+    files = [[red(v) for v in r[:4]] + [round(r[4] or 0.0, 6)] for r in con.execute(
         "SELECT path, lang, godot_root, complete, rank FROM files ORDER BY path")]
-    syms = sorted([*r[:6], red(r[6])] for r in con.execute(
+    syms = sorted([red(v) for v in r] for r in con.execute(
         "SELECT f.path, s.name, s.kind, s.line, s.end_line, s.container, s.signature "
         "FROM symbols s JOIN files f ON f.id = s.file_id"))
-    refs = sorted([*r[:5], red(r[5])] for r in con.execute(
+    refs = sorted([red(v) for v in r] for r in con.execute(
         "SELECT f.path, r.name, r.kind, r.line, r.scope, r.text "
         "FROM refs r JOIN files f ON f.id = r.file_id"))
     con.close()
@@ -116,6 +116,13 @@ def worker(root: str, picks_path: str | None) -> dict:
         out["index"]["out"].get("refresh", {}).pop("ms", None)
     out["index_ms"] = round((time.perf_counter() - t0) * 1000)
     dump = _dump_db(Path(root) / ".privrepomap" / "index.db")
+    if not dump["files"]:
+        raise SystemExit(f"{root}: nothing indexed (wrong path?)")
+    missing = sorted({f[1] for f in dump["files"] if not f[3]})
+    if missing:
+        # Two equally empty captures would "match": refuse instead.
+        raise SystemExit(f"{root}: grammars missing for {', '.join(map(str, missing))}; "
+                         "run `privrepomap setup` for this interpreter first")
     out["db"] = dump
     picks = (json.loads(Path(picks_path).read_text())["picks"] if picks_path
              else _make_picks(dump, Path(root).name))
@@ -138,7 +145,7 @@ def worker(root: str, picks_path: str | None) -> dict:
 
     from privrepomap.cli import main as cmain
 
-    out["map_cli"] = _call(cmain, [root, "--map-tokens", "4096"])
+    out["map_cli"] = _call(cmain, [root, "--root", root, "--map-tokens", "4096"])
     from privrepomap.server import _run_search_identifiers as search
 
     s = {}
@@ -180,9 +187,18 @@ def cmd_worktrees(a) -> int:
                            check=True, env=env, capture_output=True)
             print(f"{name}: {br} -> {dest}")
         else:
-            subprocess.run(["git", "-C", str(src), "worktree", "remove", "--force", str(dest)],
-                           check=False)
-            print(f"{name}: removed")
+            # Benchmark worktrees are detached; one on a branch is someone's work.
+            on_branch = subprocess.run(["git", "-C", str(dest), "symbolic-ref", "-q", "HEAD"],
+                                       capture_output=True).returncode == 0
+            if on_branch or not dest.exists():
+                print(f"{name}: skipped ({'on a branch' if on_branch else 'missing'})")
+                continue
+            shutil.rmtree(dest / ".privrepomap", ignore_errors=True)  # the worker's index
+            # No --force: git refuses a worktree with changes, which are not ours to drop.
+            r = subprocess.run(["git", "-C", str(src), "worktree", "remove", str(dest)],
+                               capture_output=True, text=True)
+            print(f"{name}: " + ("removed" if r.returncode == 0
+                                 else f"NOT removed: {r.stderr.strip()}"))
     return 0
 
 
@@ -195,6 +211,7 @@ def cmd_capture(a) -> int:
         picks = str(Path(a.picks) / f"{name}.json") if a.picks else None
         argv = [a.python, "-I", str(HERE), "worker", str(root)] + (["--picks", picks] if picks else [])
         t = time.perf_counter()
+        (out / f"{name}.json").unlink(missing_ok=True)
         p = subprocess.run(argv, capture_output=True, text=True)
         if p.returncode != 0:
             print(f"{name}: FAILED\n{p.stderr[-2000:]}")

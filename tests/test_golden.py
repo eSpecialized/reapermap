@@ -45,9 +45,16 @@ def test_diff_sees_queries_only_in_after(tmp_path):
 
 def test_capture_fails_when_a_repo_fails(tmp_path):
     # A worker that exits non-zero must make capture exit non-zero.
-    rc = golden.main(["capture", "--python", "false", "--corpus", str(tmp_path),
-                      "--out", str(tmp_path / "out"), "r1"])
+    import sys
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "r1.json").write_text("{}")  # stale capture from an earlier run
+    # r1 does not exist under the corpus, so the worker fails.
+    rc = golden.main(["capture", "--python", sys.executable, "--corpus", str(tmp_path),
+                      "--out", str(out), "r1"])
     assert rc == 1
+    assert not (out / "r1.json").exists()
 
 
 def test_dump_db_redacts_source_text(tmp_path):
@@ -68,3 +75,29 @@ def test_dump_db_redacts_source_text(tmp_path):
     dumped = json.dumps(golden._dump_db(db))
     if secret in dumped:
         pytest.fail("golden capture kept a secret verbatim")
+
+
+def test_worktrees_remove_leaves_branch_checkouts_and_changes(tmp_path):
+    import subprocess
+
+    src = tmp_path / "src" / "r1"
+    src.mkdir(parents=True)
+    git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+    subprocess.run([*git, "init", "-q", "-b", "main", str(src)], check=True)
+    (src / "a.txt").write_text("a")
+    subprocess.run([*git, "-C", str(src), "add", "."], check=True)
+    subprocess.run([*git, "-C", str(src), "commit", "-qm", "a"], check=True)
+    dest = tmp_path / "wt"
+    subprocess.run(["git", "-C", str(src), "worktree", "add", "-q", "-b", "work",
+                    str(dest / "r1")], check=True)
+    golden.main(["worktrees", "remove", "--src", str(src.parent), "--dest", str(dest), "r1"])
+    assert (dest / "r1").exists()  # on a branch: not the benchmark's
+
+    subprocess.run(["git", "-C", str(src), "worktree", "remove", str(dest / "r1")], check=True)
+    golden.main(["worktrees", "add", "--src", str(src.parent), "--dest", str(dest), "r1"])
+    (dest / "r1" / "a.txt").write_text("edited")
+    golden.main(["worktrees", "remove", "--src", str(src.parent), "--dest", str(dest), "r1"])
+    assert (dest / "r1" / "a.txt").read_text() == "edited"  # dirty: git refuses, no --force
+    (dest / "r1" / "a.txt").write_text("a")
+    golden.main(["worktrees", "remove", "--src", str(src.parent), "--dest", str(dest), "r1"])
+    assert not (dest / "r1").exists()
