@@ -4,6 +4,25 @@ All notable changes to privrepomap. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Fixes from the Sonnet and Codex reviews of 0.4.0 (two rounds each).
+
+### Fixed
+- Concurrent `repo_map` calls in the MCP server shared one tree-sitter parser and could
+  return different maps for the same request; parsing is now serialized.
+- `privrepomap-mcp` switches fastmcp's update check, banner and telemetry off on the live
+  settings object too (a host that imported fastmcp first kept them on), and ignores a
+  `.env` in the working directory.
+- `plugins/reapermap/bin/setup` stops early, with a clear message, on hosts the 2.2 pack has
+  no wheel for (Intel Macs, macOS before 15, glibc before 2.38, musl).
+- `bench/golden.py`: never force-removes worktrees; refuses captures with missing grammars
+  or no files; redacts captures; counts duplicate rows; fails on missing captures.
+
+### Changed
+- fastmcp is capped below 5 (the opt-outs use 4.x setting names).
+- README lists the supported platforms.
+
 ## [0.4.0] - 2026-12-20
 
 Moves to tree-sitter-language-pack 2.x. What privrepomap finds is unchanged: a golden
