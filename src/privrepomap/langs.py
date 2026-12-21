@@ -129,7 +129,7 @@ def detect_lang(path: str, code: Optional[str] = None) -> Optional[str]:
         if is_objc_header(head):
             return "objc"  # no tags query yet: indexed as a file with no symbols
         return "cpp" if is_cpp_header(head) else "c"
-    from grep_ast import filename_to_lang
+    from ._grep_ast import filename_to_lang
 
     try:
         return filename_to_lang(path)

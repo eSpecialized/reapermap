@@ -30,7 +30,7 @@ This is a clean-room reimplementation inspired by the design of
 - **Output redaction.** All rendered output is passed through regex redaction
   for AWS/GitHub/Slack/Google/Stripe/OpenAI keys, JWTs, bearer tokens, PEM
   private keys, and generic `key=secret` assignments.
-- **Grammars load from the local cache only.** `tree-sitter-language-pack` 1.x
+- **Grammars load from the local cache only.** `tree-sitter-language-pack` 2.x
   downloads grammars on first use from native code (which a `socket` patch
   cannot see). privrepomap never calls that path at map time: install the
   grammars once with `privrepomap setup` (or `privrepomap-fetch-grammars`), the only

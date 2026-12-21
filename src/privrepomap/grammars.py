@@ -1,21 +1,24 @@
 """Offline tree-sitter grammar loading, plus the one explicit fetch step.
 
-``tree-sitter-language-pack`` 1.x does not ship compiled grammars in the
-wheel: its ``get_language()`` downloads a grammar the first time it is used,
-from native code that bypasses Python's ``socket`` module. That would break
-privrepomap's zero-network invariant at map time.
+``tree-sitter-language-pack`` 2.x does not ship compiled grammars in the
+wheel: its top-level ``get_language()`` and ``Pack.language()`` download a
+grammar the first time it is used, from native code that bypasses Python's
+``socket`` module. That would break privrepomap's zero-network invariant at
+map time.
 
-So map-time loading here is **cache-only**: a grammar that is not already on
-disk is reported as missing and the file is skipped. Grammars are installed
-once, deliberately, with ``privrepomap-fetch-grammars`` (the only command in
-this package that touches the network; ``privrepomap setup`` calls the same
-fetch).
+So map-time loading here is **cache-only** (``Pack.language_cache_only``,
+which raises ``CacheMissError`` instead of downloading): a grammar that is not
+already on disk is reported as missing and the file is skipped. Grammars are
+installed once, deliberately, with ``privrepomap-fetch-grammars`` (the only
+command in this package that touches the network; ``privrepomap setup`` calls
+the same fetch). Packs older than 2.x (no ``Pack`` type) are refused.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import threading
 from typing import Any, Iterable, List, Optional
 
 from .scm import SCM_FILES
@@ -30,71 +33,86 @@ def missing_grammar_message(lang: str) -> str:
             f"run `privrepomap-fetch-grammars {lang}` once (needs network)")
 
 
+TOO_OLD = ("tree-sitter-language-pack is too old to load grammars offline; "
+           "upgrade to >= 2.2 (`uv tool upgrade privrepomap`)")
+
+# Pack 2.x is a pyo3 "unsendable" object: using one from a thread other than
+# the one that made it panics. MCP tools run RepoMap work in worker threads,
+# so keep one Pack per thread.
+_LOCAL = threading.local()
+
+
 def _pack():
-    try:
-        import tree_sitter_language_pack as tslp
-    except ImportError:
-        return None
-    return tslp
+    """This thread's default language-pack ``Pack`` (2.x), or None if unavailable."""
+    pack = getattr(_LOCAL, "pack", None)
+    if pack is None:
+        try:
+            import tree_sitter_language_pack as tslp
+        except ImportError:
+            return None
+        cls = getattr(tslp, "Pack", None)
+        if cls is None:
+            return None
+        pack = _LOCAL.pack = cls.default()
+    return pack
+
+
+def _language_cache_only(lang: str) -> Any:
+    pack = _pack()
+    if pack is None:
+        raise GrammarNotInstalled(TOO_OLD)
+    return pack.language_cache_only(lang)
 
 
 def load_language(lang: str) -> Any:
-    """Return the tree-sitter ``Language`` for ``lang`` without network access.
+    """Return the ``tree_sitter.Language`` for ``lang`` without network access.
 
-    Uses ``get_language_cache_only`` when the language pack provides it.
-    Pre-1.0 packs (and ``tree_sitter_languages``) bundle their grammars in
-    the wheel, so their plain ``get_language`` is already offline. A 1.x pack
-    without the cache-only API (< 1.29) downloads on first use, so it is
-    refused rather than called.
+    Raises ``GrammarNotInstalled`` when the grammar is not in the local cache
+    or the installed pack has no cache-only loader.
     """
-    tslp = _pack()
-    cache_only = getattr(tslp, "get_language_cache_only", None) if tslp else None
-    if cache_only is None:
-        if tslp is not None and _pack_major_version() >= 1:
-            raise GrammarNotInstalled(
-                "tree-sitter-language-pack is too old to load grammars offline; "
-                "upgrade to >= 1.29.0"
-            )
-        from grep_ast.tsl import get_language
-
-        return get_language(lang)
     try:
-        return cache_only(lang)
+        return _language_cache_only(lang)
+    except GrammarNotInstalled:
+        raise
     except Exception as err:
         raise GrammarNotInstalled(missing_grammar_message(lang)) from err
 
 
-def _pack_major_version() -> int:
+def cache_dir() -> Optional[str]:
+    """The grammar cache directory (versioned per pack release), or None."""
     try:
-        from importlib.metadata import version
-
-        return int(version("tree-sitter-language-pack").split(".", 1)[0])
+        pack = _pack()
+        return str(pack.cache_dir()) if pack is not None else None
     except Exception:
-        # Unknown version: assume the downloading 1.x behaviour (fail closed).
-        return 1
+        return None
 
 
 def installed_languages() -> List[str]:
-    tslp = _pack()
-    fn = getattr(tslp, "downloaded_languages", None) if tslp else None
-    return sorted(fn()) if fn else []
+    pack = _pack()
+    try:
+        return sorted(pack.downloaded_languages()) if pack is not None else []
+    except Exception:
+        return []
 
 
 def _default_languages() -> List[str]:
     """Languages privrepomap ships a tags query for and the pack knows."""
-    tslp = _pack()
-    known = set(tslp.manifest_languages()) if tslp and hasattr(tslp, "manifest_languages") else set()
+    try:
+        import tree_sitter_language_pack as tslp
+
+        known = set(tslp.manifest_languages())
+    except Exception:
+        known = set()
     return sorted(lang for lang in SCM_FILES if not known or lang in known)
 
 
 def fetch(languages: Iterable[str]) -> int:
     """Download grammars into the language-pack cache. Network access!"""
-    tslp = _pack()
-    if tslp is None or not hasattr(tslp, "download"):
-        print("This tree-sitter pack bundles its grammars; nothing to fetch.")
-        return 0
+    pack = _pack()
+    if pack is None:
+        raise RuntimeError(TOO_OLD)
     langs = sorted(set(languages))
-    tslp.download(langs)
+    pack.download(langs)
     return len(langs)
 
 

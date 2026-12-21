@@ -119,3 +119,19 @@ def test_run_search_identifiers_is_importable_sync_helper(tmp_path):
 
     assert "error" not in result
     assert [item["name"] for item in result["results"]] == ["useful_name"]
+
+
+def test_map_is_independent_of_hash_seed(fixture_repo):
+    """Set iteration order must not leak into ranking or rendering."""
+    import subprocess
+    import sys
+
+    code = ("import sys;from privrepomap.cli import main;"
+            "sys.exit(main([sys.argv[1], '--map-tokens', '1024']))")
+    outs = {
+        subprocess.run([sys.executable, "-c", code, str(fixture_repo)], capture_output=True,
+                       text=True, env={**__import__("os").environ, "PYTHONHASHSEED": seed},
+                       check=True).stdout
+        for seed in ("1", "2", "3", "4")
+    }
+    assert len(outs) == 1

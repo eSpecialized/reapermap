@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 import networkx as nx
-from grep_ast import TreeContext
+from ._grep_ast import TreeContext
 
 from . import godot, langs
 from .filescan import read_text
@@ -147,8 +147,7 @@ def _cache_only_tree_context(rel_fname: str, code: str) -> TreeContext:
     the network-capable loader is never reached. Raises
     ``GrammarNotInstalled`` when the grammar is not on disk.
     """
-    import grep_ast.grep_ast as ga
-    from grep_ast import filename_to_lang
+    from ._grep_ast import filename_to_lang, ga
     from tree_sitter import Parser
 
     lang = langs.detect_lang(rel_fname, code)
@@ -498,7 +497,9 @@ class RepoMap:
         chat_fnames_set = set(chat_fnames)
         chat_rel_fnames = set(self.get_rel_fname(f) for f in chat_fnames)
 
-        all_fnames = list(set(chat_fnames + other_fnames))
+        # Sorted, not set order: file order breaks rank ties and orders the
+        # graph, so a set here made the map depend on PYTHONHASHSEED.
+        all_fnames = sorted(set(chat_fnames + other_fnames))
 
         for fname in all_fnames:
             rel_fname = self.get_rel_fname(fname)
@@ -545,10 +546,10 @@ class RepoMap:
                 continue
             name = key[1] if isinstance(key, tuple) else key
             def_fams = {fams.get(d) for d in def_fnames}
-            for ref_fname in ref_fnames:
+            for ref_fname in sorted(ref_fnames):
                 rfam = fams.get(ref_fname)
                 own = rfam in def_fams
-                for def_fname in def_fnames:
+                for def_fname in sorted(def_fnames):
                     if ref_fname != def_fname and \
                             langs.resolves(rfam, fams.get(def_fname), own):
                         graph.add_edge(ref_fname, def_fname, name=name)

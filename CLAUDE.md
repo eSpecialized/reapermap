@@ -62,18 +62,26 @@ flows from this, and it is enforced by `tests/test_offline.py`, which monkeypatc
 adding code, do not introduce anything that touches the network at import or runtime.
 
 Concrete consequences to preserve:
-- **Grammars are cache-only at map time.** `tree-sitter-language-pack` 1.x downloads
+- **Grammars are cache-only at map time.** `tree-sitter-language-pack` 2.x downloads
   grammars from *native* code on first use, which the `socket` monkeypatch cannot see.
-  All grammar loads go through `grammars.load_language()` (`get_language_cache_only`),
-  and `render_tree()` only uses `grep_ast.TreeContext` (which calls `get_parser`) when
-  the grammar is already installed. Never call `tslp.get_language`/`get_parser`
-  directly. `privrepomap-fetch-grammars` and `privrepomap setup` are the only networked paths
+  All grammar loads go through `grammars.load_language()` (a per-thread `Pack`'s
+  `language_cache_only`; `Pack` is pyo3-unsendable, so never share one across threads).
+  Never call `tslp.get_language`, `Pack.language`/`parser`/`download` directly. The grammar
+  cache is versioned per pack release, so a pack upgrade needs `privrepomap setup` again.
+- **grep-ast goes through `_grep_ast.py`.** grep-ast 0.9.0 (pinned) imports
+  `get_parser` from the pack, which 2.x removed; `_grep_ast.py` points the pack's
+  `get_parser`/`get_language` at the cache-only loader before grep_ast is first
+  imported. Import `TreeContext`, `filename_to_lang` and `PARSERS` from there, never from
+  `grep_ast` directly. `privrepomap-fetch-grammars` and `privrepomap setup` are the only networked paths
   (grammar fetch); CI runs the fetch before the tests.
 - **No `tiktoken`.** Token counting is a local estimate in `tokenizer.py` (heuristic
   ~4 chars/token, or a Pygments-lexer count). `tiktoken` downloads its vocab on first
   use, so it is intentionally excluded from `pyproject.toml`.
 - **Telemetry env vars are set before importing FastMCP** in `server.py`
-  (`FASTMCP_DISABLE_TELEMETRY`, `DO_NOT_TRACK`, `ANONYMIZED_TELEMETRY`). Keep that
+  (`FASTMCP_CHECK_FOR_UPDATES=off`, `FASTMCP_SHOW_SERVER_BANNER=false`,
+  `FASTMCP_TELEMETRY_MODE=off`, `FASTMCP_DISABLE_TELEMETRY`, `DO_NOT_TRACK`,
+  `ANONYMIZED_TELEMETRY`), forced rather than defaulted, and `mcp.run(show_banner=False)`:
+  fastmcp's banner otherwise checks pypi.org for a newer release. Keep that
   ordering — they must be set prior to the `from fastmcp import ...` line.
 - **Secrets are handled at three layers** (defense in depth): `filescan.py` refuses to
   read secret files (`.env`, `*.pem`, `id_rsa*`, `credentials*`, …) even when requested
