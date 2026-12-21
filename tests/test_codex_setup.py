@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "reapermap"
 SH = shutil.which("sh") or "/bin/sh"
@@ -94,3 +96,37 @@ def test_mismatched_checkout_version_is_not_used(tmp_path):
     res = subprocess.run([SH, str(plugin / "bin" / "setup")], env=env,
                          capture_output=True, text=True, timeout=30)
     assert res.returncode == 1 and "pass a wheel path" in res.stderr
+
+
+
+@pytest.mark.parametrize("uname_s,uname_m,arm64,macos,glibc,ldd,ok", [
+    ("Darwin", "x86_64", "0", "15.5", "", "", False),   # Intel Mac: no wheel for the 2.2 pack
+    ("Darwin", "x86_64", "1", "15.5", "", "", True),    # Apple silicon under Rosetta
+    ("Darwin", "arm64", "1", "14.6", "", "", False),    # only a macosx_15_0 wheel
+    ("Darwin", "arm64", "1", "26.2", "", "", True),
+    ("Linux", "x86_64", "", "", "glibc 2.35", "", False),  # Ubuntu 22.04
+    ("Linux", "x86_64", "", "", "glibc 2.39", "", True),   # Ubuntu 24.04
+    ("Linux", "aarch64", "", "", "", "musl libc (aarch64)\nVersion 1.2.5", False),
+    ("Linux", "x86_64", "", "", "", "ldd (Debian GLIBC 2.41-12) 2.41", True),  # no getconf
+])
+def test_setup_refuses_platforms_without_a_pack_wheel(tmp_path, uname_s, uname_m, arm64, macos,
+                                                      glibc, ldd, ok):
+    plugin = _layout(tmp_path, with_checkout=True)
+    log = tmp_path / "log.txt"
+    uv = _fake_uv(tmp_path, log)
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    _stub(fake / "uname", f'[ "$1" = -m ] && echo {uname_m} || echo {uname_s}\n')
+    _stub(fake / "sysctl", f'[ -n "{arm64}" ] && echo {arm64} || exit 1\n')
+    _stub(fake / "sw_vers", f'[ -n "{macos}" ] && echo {macos} || exit 1\n')
+    _stub(fake / "getconf", f'[ -n "{glibc}" ] && echo "{glibc}" || exit 1\n')
+    _stub(fake / "ldd", f'[ -n "{ldd}" ] && printf "{ldd}\\n" || exit 1\n')
+    env = {"PATH": f"{fake}:{os.environ['PATH']}", "HOME": str(tmp_path),
+           "REAPERMAP_UV": str(uv), "REAPERMAP_RUNTIME": str(tmp_path / "rt")}
+    res = subprocess.run([SH, str(plugin / "bin" / "setup")], env=env,
+                         capture_output=True, text=True, timeout=30)
+    if ok:
+        assert res.returncode == 0, res.stderr
+    else:
+        assert res.returncode == 1 and "no wheel for" in res.stderr
+        assert not log.exists()  # refused before creating or installing anything

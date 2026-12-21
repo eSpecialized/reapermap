@@ -779,7 +779,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastmcp", specifier = ">=4.2" },
+    { name = "fastmcp", specifier = ">=4.2,<5" },
     { name = "grep-ast", specifier = "==0.9.0" },
     { name = "networkx", specifier = ">=3.0" },
     { name = "pathspec", specifier = ">=0.12.0" },

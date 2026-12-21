@@ -46,6 +46,10 @@ This is a clean-room reimplementation inspired by the design of
 Requires [uv](https://docs.astral.sh/uv/). It installs the tool into its own
 environment and can fetch Python 3.13 itself, so there is no venv to manage.
 
+Supported platforms are those with a tree-sitter-language-pack 2.2 wheel: macOS on Apple
+silicon (macOS 15+), Linux with glibc 2.38+ (e.g. Ubuntu 24.04, Debian 13) on x86_64 or arm64,
+and Windows. Intel Macs and older Linux (Ubuntu 22.04, Debian 12) are not supported.
+
 ```bash
 uv tool install --python 3.13 git+https://github.com/eSpecialized/reapermap
 # or, from a checkout: uv tool install --python 3.13 .   (add --editable for development)

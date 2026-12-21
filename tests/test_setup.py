@@ -135,8 +135,12 @@ def test_check_points_at_grammars_from_an_older_pack(tmp_path, monkeypatch):
     (old / "libtree_sitter_python.dylib").write_bytes(b"")
     new = tmp_path / "v2.2.0" / "libs"
     new.mkdir(parents=True)
+    other = tmp_path / "not-a-pack" / "deep"
+    other.mkdir(parents=True)
+    (other / "libfoo.dylib").write_bytes(b"")
     monkeypatch.setattr(grammars, "installed_languages", lambda: [])
     monkeypatch.setattr(setupcmd, "_cache_dir", lambda: str(new))
     lines = []
     setupcmd.check(out=lines.append)
     assert any("v1.29.0" in line and "privrepomap setup" in line for line in lines)
+    assert not any("not-a-pack" in line for line in lines)

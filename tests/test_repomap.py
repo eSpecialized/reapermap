@@ -135,3 +135,30 @@ def test_map_is_independent_of_hash_seed(fixture_repo):
         for seed in ("1", "2", "3", "4")
     }
     assert len(outs) == 1
+
+
+def test_concurrent_maps_share_parsers_safely():
+    """MCP tools run RepoMap in worker threads; a shared tree-sitter Parser must not race."""
+    import threading
+
+    src = Path(__file__).resolve().parents[1] / "src" / "privrepomap"
+    files = find_src_files(str(src))
+    errors: list = []
+    maps: list = []
+    barrier = threading.Barrier(8)
+
+    def work():
+        mapper = RepoMap(map_tokens=4096, root=str(src), file_reader_func=read_text,
+                         output_handler_funcs={"info": lambda *a: None,
+                                               "warning": lambda *a: None,
+                                               "error": errors.append})
+        barrier.wait()
+        maps.append(mapper.get_repo_map(other_files=files)[0])
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert len(set(maps)) == 1

@@ -18,6 +18,7 @@ Stdlib-only at import time; grammar helpers are imported lazily.
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -107,7 +108,11 @@ def _other_pack_caches(cache: Optional[str]) -> List[str]:
     here = Path(cache)
     ver_dir = here.parent if here.name == "libs" else here
     def has_grammars(d: Path) -> bool:
-        return any(f.suffix in (".so", ".dylib", ".dll") for f in d.rglob("*"))
+        # Only pack version dirs (v2.2.0/libs/...), never a recursive walk of
+        # whatever else sits beside a user-chosen cache dir.
+        if not re.fullmatch(r"v\d+(\.\d+)*", d.name):
+            return False
+        return any(f.suffix in (".so", ".dylib", ".dll") for f in (d / "libs").glob("*"))
 
     try:
         return sorted(d.name for d in ver_dir.parent.iterdir()
