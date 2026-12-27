@@ -191,3 +191,23 @@ path; other file arguments are relative to it.
 Both offload the blocking `RepoMap` work to `asyncio.to_thread`. stdout is the MCP
 protocol channel, so all logging goes to stderr at ERROR level — never `print()` to
 stdout from server code paths.
+
+<!-- end-of-work:start (from source2026/installable-skills; edit there, then rerun install-end-of-work.sh) -->
+## End of work
+
+At the end of each chunk of work, before you report it done:
+
+1. **Capture:** if anything visible changed, use the `frame-capture` skill (10 consecutive frames with the camera locked, plus one second of video).
+2. **Review:** use the `fresh-review` skill. Each round is a new Opus subagent with fresh context. Skip it for docs-only edits.
+   - **Code:** two rounds. Run a third if round 2 still finds something major. If round 3 does too, stop and bring it to Bill.
+   - **Visual:** one or two rounds on the captures, for clear flaws only. Bill judges the art: get his criteria before the work and show him the result after it.
+3. **Hand off:** use the `handoff` skill to rewrite `.ai/current-task.md`: next step, done, decided, remains, bugs, open questions.
+4. **Open the PR as ready for review.** This applies to every PR, whichever model did the work, in local and cloud sessions:
+   - Order: tests pass, visuals are checked, then the review rounds, then open the PR as ready. If a draft is already open, run `gh pr ready` after the last push.
+   - Give each round its own commit, titled `Review round 1: ...`, `Review round 2: ...`, also when it found nothing. These commits on your own branch are approved.
+   - Make the first line of the PR description the review result: `**Review:** 2 rounds, 3 major and 5 minor found, all fixed.` Say there if the last fixes were not reviewed again.
+   - Keep it a draft only when a round has not run, a test fails or something major is left. Then start that first line with the reason: `**Draft:** round 2 has not run.`
+   - Bill merges.
+
+At the start of work, read `.ai/current-task.md` if it exists. Stricter review rules elsewhere in this repo still apply.
+<!-- end-of-work:end -->
